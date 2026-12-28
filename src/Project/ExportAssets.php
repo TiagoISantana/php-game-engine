@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GameEngine\Project;
 
+use GameEngine\Audio\AudioFile;
 use RuntimeException;
 
 /** @internal Finds project files named by gameplay scripts or the export manifest. */
@@ -135,7 +136,7 @@ final class ExportAssets
     {
         return in_array($extension, [
             'png', 'jpg', 'jpeg', 'gif', 'bmp', 'tga', 'hdr', 'exr', 'dds', 'ktx', 'ktx2', 'webp', 'svg', 'psd', 'xcf', 'ico', 'icns',
-            'wav', 'wave', 'mp3', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'adts', 'aif', 'aiff', 'aifc', 'caf', 'flac',
+            ...AudioFile::EXTENSIONS,
             'mp4', 'mov', 'avi', 'mkv', 'webm', 'obj', 'mtl', 'dae', 'fbx', 'blend', 'gltf', 'glb', 'stl', 'ply', '3ds',
             'ttf', 'otf', 'woff', 'woff2',
         ], true);

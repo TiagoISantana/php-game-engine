@@ -9,6 +9,8 @@ use RuntimeException;
 /** Decoded mono or stereo samples ready for the playback device. */
 final class PcmSound
 {
+    private const PCM_SUBFORMAT = "\x01\x00\x00\x00\x00\x00\x10\x00\x80\x00\x00\xaa\x00\x38\x9b\x71";
+
     public function __construct(public readonly string $bytes, public readonly int $rate, public readonly int $channels, public readonly int $bits)
     {
         if ($bytes === '' || $rate <= 0 || $rate > 2147483647 || !in_array($channels, [1, 2], true) || !in_array($bits, [8, 16], true)
@@ -17,43 +19,93 @@ final class PcmSound
         }
     }
 
-    public static function load(string $path, bool $spatial): self
+    /** Decode a local audio file. Spatial playback uses one channel for panning. */
+    public static function load(string $path, bool $spatial = false): self
     {
-        if (PHP_OS_FAMILY === 'Darwin') {
-            return CoreAudioDecoder::load($path, $spatial);
+        $file = realpath($path);
+        if ($file === false || !is_file($file) || !is_readable($file)) {
+            throw new RuntimeException('Could not read the audio file.');
         }
-        $sound = self::wave($path);
-        return $spatial && $sound->channels === 2 ? $sound->mono() : $sound;
+        try {
+            if (PHP_OS_FAMILY === 'Darwin') {
+                return CoreAudioDecoder::load($file, $spatial);
+            }
+            $sound = self::fromWaveFile($file);
+            return $spatial ? $sound->mono() : $sound;
+        } catch (RuntimeException $error) {
+            return FfmpegAudioDecoder::load($file, $spatial, $error);
+        }
     }
 
-    private static function wave(string $path): self
+    /** @internal Read PCM WAV directly, including the WAV file produced by FFmpeg. */
+    public static function fromWaveFile(string $path): self
     {
-        $data = @file_get_contents($path);
-        if ($data === false || strlen($data) < 12 || substr($data, 0, 4) !== 'RIFF' || substr($data, 8, 4) !== 'WAVE') {
+        $file = @fopen($path, 'rb');
+        if ($file === false) {
+            throw new RuntimeException('Could not read the WAV file.');
+        }
+        try {
+            return self::readWave($file);
+        } finally {
+            fclose($file);
+        }
+    }
+
+    /** @param resource $file */
+    private static function readWave($file): self
+    {
+        $header = fread($file, 12);
+        if ($header === false || strlen($header) !== 12 || substr($header, 0, 4) !== 'RIFF' || substr($header, 8, 4) !== 'WAVE') {
             throw new RuntimeException('Invalid WAV file.');
         }
-        $length = 8 + unpack('V', $data, 4)[1];
-        if ($length > strlen($data)) {
+        $length = 8 + unpack('V', $header, 4)[1];
+        if ($length < 12 || $length > (fstat($file)['size'] ?? 0)) {
             throw new RuntimeException('Incomplete WAV file.');
         }
-        $format = $samples = null;
+        $format = $sampleOffset = $sampleSize = null;
         for ($offset = 12; $offset + 8 <= $length;) {
-            $name = substr($data, $offset, 4);
-            $size = unpack('V', $data, $offset + 4)[1];
+            $chunk = fread($file, 8);
+            if ($chunk === false || strlen($chunk) !== 8) {
+                throw new RuntimeException('Incomplete WAV chunk.');
+            }
+            $name = substr($chunk, 0, 4);
+            $size = unpack('V', $chunk, 4)[1];
             $offset += 8;
             if ($size > $length - $offset) {
                 throw new RuntimeException('Incomplete WAV chunk.');
             }
             if ($name === 'fmt ' && $size >= 16) {
-                $format = unpack('vkind/vchannels/Vrate/VbyteRate/valignment/vbits', $data, $offset);
-            } elseif ($name === 'data' && $samples === null) {
-                $samples = substr($data, $offset, $size);
+                $data = fread($file, min($size, 40));
+                if ($data === false || strlen($data) !== min($size, 40)) {
+                    throw new RuntimeException('Incomplete WAV format.');
+                }
+                $format = unpack('vkind/vchannels/Vrate/VbyteRate/valignment/vbits', $data);
+                if ($format['kind'] === 0xfffe && $size >= 40 && unpack('v', $data, 16)[1] >= 22
+                    && unpack('v', $data, 18)[1] === $format['bits'] && substr($data, 24, 16) === self::PCM_SUBFORMAT) {
+                    $format['kind'] = 1;
+                }
+            } elseif ($name === 'data' && $sampleOffset === null) {
+                $sampleOffset = $offset;
+                $sampleSize = $size;
             }
             $offset += $size + ($size % 2);
+            if (fseek($file, $offset) !== 0) {
+                throw new RuntimeException('Could not read WAV chunks.');
+            }
         }
-        if ($samples === null || ($format['kind'] ?? null) !== 1 || !in_array($format['bits'], [8, 16], true)
+        if ($sampleOffset === null || ($format['kind'] ?? null) !== 1 || !in_array($format['bits'], [8, 16], true)
             || $format['alignment'] !== $format['channels'] * intdiv($format['bits'], 8)) {
             throw new RuntimeException('Use an uncompressed 8-bit or 16-bit PCM WAV.');
+        }
+        if ($sampleSize > 2147483647) {
+            throw new RuntimeException('Audio is too large for a playback buffer.');
+        }
+        if (fseek($file, $sampleOffset) !== 0) {
+            throw new RuntimeException('Could not read WAV samples.');
+        }
+        $samples = $sampleSize > 0 ? stream_get_contents($file, $sampleSize) : '';
+        if ($samples === false || strlen($samples) !== $sampleSize) {
+            throw new RuntimeException('Incomplete WAV samples.');
         }
         if ($format['bits'] === 16 && pack('S', 1) !== pack('v', 1)) {
             for ($i = 0, $end = strlen($samples) - 1; $i < $end; $i += 2) {

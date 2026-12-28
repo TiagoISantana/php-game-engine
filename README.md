@@ -101,7 +101,9 @@ Open **Project → Audio Buses** to add mixer channels such as **Music** and **E
 
 PHP scripts can call `$player->play()`, `$player->stop()`, and `$player->isPlaying()`. Connect to the player's `finished` signal to respond to natural completion. Change levels during gameplay with `$game->audioBuses()->setVolumeDb('Music', -6.0)`. The runtime restarts autoplay sources on scene entry, and **F6** pauses or resumes audio with the game.
 
-Playback uses PHP FFI and OpenAL. On macOS the engine uses the system frameworks, with WAV, MP3, M4A, AAC, AIFF, CAF, FLAC, and Ogg-family files supported when the system decoder provides the codec. Other platforms use an installed OpenAL library and 8-bit or 16-bit PCM WAV files. Spatial players decode to mono for panning. Audio files are decoded into memory when playback starts.
+The Inspector and drag and drop accept **MP3, AAC, Ogg, WAV, and FLAC**, plus M4A, Opus, AIFF, and CAF. AAC files can also use the `.acc` extension. Playback uses PHP FFI and OpenAL. macOS tries Core Audio first. Windows and Linux read 8-bit and 16-bit PCM WAV directly. For files the native reader cannot decode, install FFmpeg on `PATH` or put its executable beside PHP. For a standalone Windows or Linux export, include FFmpeg in the portable PHP runtime folder to ship it with the game.
+
+Use `GameEngine\Audio\PcmSound::load($absolutePath)` to decode a file from PHP. The result exposes PCM bytes, sample rate, channel count, and bit depth. Pass `spatial: true` for mono samples. Audio players call this decoder automatically and load samples into memory when playback starts.
 
 ## Built-in PHP editor
 

@@ -1046,7 +1046,7 @@ $controller = new FirstPersonController(
         <p>Spatial players decode to mono for panning. Use <strong>Max Distance</strong> to fade to silence by that distance, or set it to 0 for an open range.</p>
         <details class="example">
           <summary>PHP example · Add stereo, 2D, and 3D audio players</summary>
-          <p>Run once. Add the three example WAVs in the game's <code>assets</code> folder or substitute your own. The radio uses world coordinates. The 2D cue uses viewport pixels. In your frame callback call <code>$cue-&gt;play()</code> for an input event.</p>
+          <p>Run once. Add the three example audio files to the game's <code>assets</code> folder or substitute your own. The radio uses world coordinates. The 2D cue uses viewport pixels. In your frame callback call <code>$cue-&gt;play()</code> for an input event.</p>
           <pre tabindex="0"><code data-language="php">use GameEngine\Audio\AudioStreamPlayer;
 use GameEngine\Audio\AudioStreamPlayer2D;
 use GameEngine\Audio\AudioStreamPlayer3D;
@@ -1054,7 +1054,7 @@ use GL\Math\Vec3;
 
 $scene = $game-&gt;scene();
 $music = new AudioStreamPlayer('Music');
-$music-&gt;streamPath = 'assets/music.wav';
+$music-&gt;streamPath = 'assets/music.mp3';
 $music-&gt;autoplay = true;
 $music-&gt;loop = true;
 $music-&gt;volumeDb = -10;
@@ -1069,7 +1069,7 @@ $cue-&gt;connect('finished', static function () use ($scene): void {
 });
 
 $radio = new AudioStreamPlayer3D('Radio');
-$radio-&gt;streamPath = 'assets/radio.wav';
+$radio-&gt;streamPath = 'assets/radio.ogg';
 $radio-&gt;position = new Vec3(3, 1, -5);
 $radio-&gt;unitSize = 2;
 $radio-&gt;maxDistance = 18;
@@ -1082,7 +1082,19 @@ foreach ([$music, $cue, $radio] as $player) {
         <h3 id="audio-buses">Buses and playback in PHP</h3>
         <p>Use <strong>Project → Audio Buses</strong> to create channels and set volume, <strong>Mute</strong>, <strong>Solo</strong>, and <strong>Send</strong>. Apply, then assign the channel in a player's <strong>Bus</strong> field. Master controls overall output and receives players whose buses were removed.</p>
         <p>Use <code>$player-&gt;play()</code>, <code>$player-&gt;stop()</code>, and <code>$player-&gt;isPlaying()</code>. Connect to <code>finished</code> for natural completion. Set the mix live with <code>$game-&gt;audioBuses()-&gt;setVolumeDb('Music', -6.0)</code>. Autoplay sources restart on scene entry.</p>
-        <p>Playback requires PHP FFI and OpenAL. macOS uses the system decoder for supported WAV, MP3, M4A, AAC, AIFF, CAF, FLAC, and Ogg-family codecs. Other platforms use an installed OpenAL library with 8-bit or 16-bit PCM WAV. Streams are decoded into memory at playback.</p>
+        <h3 id="audio-formats">Audio formats and decoding</h3>
+        <p>The Inspector and drag and drop accept MP3, AAC, Ogg, WAV, and FLAC, plus M4A, Opus, AIFF, and CAF. You can use <code>.acc</code> for a file that contains AAC audio.</p>
+        <p>Playback requires PHP FFI and OpenAL. macOS first uses Core Audio. Windows and Linux read 8-bit and 16-bit PCM WAV directly. Install FFmpeg on <code>PATH</code> or beside PHP to decode formats the native reader cannot open. For exported Windows and Linux builds, put <code>ffmpeg.exe</code> or <code>ffmpeg</code> next to the PHP executable in the portable runtime folder so it ships with the game.</p>
+        <details class="example">
+          <summary>PHP example · Read an audio file's duration</summary>
+          <p>Run once with a local file at <code>assets/music.mp3</code>. <code>PcmSound::load()</code> returns the decoded PCM samples. Audio players use the same function when they start a stream.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Audio\PcmSound;
+
+$sound = PcmSound::load($game-&gt;projectDirectory() . '/assets/music.mp3');
+$bytesPerFrame = $sound-&gt;channels * intdiv($sound-&gt;bits, 8);
+$seconds = strlen($sound-&gt;bytes) / ($bytesPerFrame * $sound-&gt;rate);
+$game-&gt;scene()-&gt;status = sprintf('Music: %.2f seconds', $seconds);</code></pre>
+        </details>
         <details class="example">
           <summary>PHP example · Route effects and adjust the mix</summary>
           <p>Use the players above. Run this once during setup. Later call <code>$buses-&gt;mute('Effects')</code> to silence the routed sources or <code>$buses-&gt;mute('Effects', false)</code> to restore them.</p>

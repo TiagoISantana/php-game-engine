@@ -1277,7 +1277,7 @@ final class SceneEditor
         $notice = '';
         if (MacFilePicker::isAvailable()) {
             try {
-                $path = MacFilePicker::choose('Choose an audio file', $directory, 'public.audio');
+                $path = MacFilePicker::choose('Choose an audio file', $directory);
                 if ($path !== null) {
                     $assign($path);
                 }

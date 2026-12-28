@@ -66,6 +66,7 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Feature | Current support |
 | --- | --- |
 | AudioStreamPlayer, AudioStreamPlayer2D, and AudioStreamPlayer3D | File assignment in the Inspector, autoplay, looping, volume, pitch scale, and PHP playback controls. |
+| Audio formats | MP3, AAC, Ogg, WAV, and FLAC, plus M4A, Opus, AIFF, and CAF. FFmpeg handles files the native reader cannot decode. |
 | Audio buses and dynamic mixing | Project-level Master and custom routes with volume, mute, and solo. |
 | Positional audio and stereo | Viewport-relative 2D and camera-relative 3D panning and attenuation. The non-spatial player preserves stereo files. |
 | Doppler, 5.1 and 7.1 output, recording, and capture | Missing. |
