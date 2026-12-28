@@ -23,6 +23,7 @@ use GameEngine\Project\NodeScriptPath;
 use GameEngine\Project\PhpSource;
 use GameEngine\Project\Project;
 use GameEngine\Project\ProjectBuild;
+use GameEngine\Project\ProjectFileImporter;
 use GameEngine\Project\ProjectRuntime;
 use GameEngine\Rendering\Hud;
 use GameEngine\Rendering\TextureImage;
@@ -119,7 +120,7 @@ final class SceneEditor
     private ?array $viewportPress = null;
     /** @var array{float, float}|null */
     private ?array $lookCursor = null;
-    /** @var array{string, float, float}|null */
+    /** @var array{string, float, float, bool}|null */
     private ?array $filePress = null;
 
     public function __construct(Scene $scene)
@@ -1013,6 +1014,19 @@ final class SceneEditor
         });
     }
 
+    private function openProjectPhpFile(string $path): void
+    {
+        $directory = $this->project?->directory;
+        clearstatcache(true, $path);
+        $file = realpath($path);
+        if ($directory === null || $file === false || !is_file($file) || !ProjectFileImporter::contains($directory, $file)
+            || ($source = @file_get_contents($file)) === false) {
+            $this->notice = 'Cannot read project PHP file.';
+            return;
+        }
+        $this->editPhpFile($file, $source, AssetPath::forProject($path, $directory));
+    }
+
     private function editNodeScript(Entity $node, ?string $source, ?string $path = null): void
     {
         $previous = [$node->scriptSource, $node->scriptPath];
@@ -1809,6 +1823,7 @@ final class SceneEditor
     private function updateEditor(Input $input, float $deltaTime, array $window): void
     {
         [$width, $height] = $window;
+        $fileSystem = $this->sceneSidebar->fileSystem();
         $this->layout($width, $height);
         $this->updateProjections($window);
         [$this->cursorX, $this->cursorY] = $input->cursorPosition();
@@ -1830,12 +1845,14 @@ final class SceneEditor
         }
 
         if (!$focused) {
+            $fileSystem->cancelClick();
             $this->finishPointerGesture();
         }
 
         foreach ($input->events() as $event) {
             if (isset($event['paths'])) {
                 // A drop from the file manager can arrive before the window regains focus.
+                $fileSystem->cancelClick();
                 $this->dropFiles($event['paths'], $event['x'] ?? $this->cursorX, $event['y'] ?? $this->cursorY, fromPanel: false);
                 $this->layout($width, $height);
                 $this->updateProjections($window);
@@ -1869,12 +1886,18 @@ final class SceneEditor
                     continue;
                 }
                 if ($this->filePress !== null) {
-                    [$path, $startX, $startY] = $this->filePress;
+                    [$path, $startX, $startY, $dragged] = $this->filePress;
                     $this->filePress = null;
                     if (hypot($x - $startX, $y - $startY) >= self::LOOK_DRAG_THRESHOLD) {
+                        $fileSystem->cancelClick();
                         $this->dropFiles([$path], $x, $y, fromPanel: true);
                         $this->layout($width, $height);
                         $this->updateProjections($window);
+                    } elseif (!$dragged && $fileSystem->releaseFile($path, $x, $y, $event['time'])) {
+                        $this->openProjectPhpFile($path);
+                        if ($this->phpEditor !== null) {
+                            return;
+                        }
                     }
                     continue;
                 }
@@ -1893,6 +1916,7 @@ final class SceneEditor
                 }
                 $this->finishPointerGesture();
                 if ($this->toolbar->handlePress($x, $y, $this->canPreview(), $this->active->selected instanceof Camera, $input)) {
+                    $fileSystem->cancelClick();
                     if ($this->exitDialog !== null || $this->runtime !== null || $this->pathDialog !== null || $this->phpEditor !== null) {
                         return;
                     }
@@ -1900,12 +1924,15 @@ final class SceneEditor
                     $this->updateProjections($window);
                     continue;
                 }
-                $file = $this->sceneSidebar->fileSystem()->fileAt($x, $y);
+                $file = $fileSystem->fileAt($x, $y);
+                if ($file === null) {
+                    $fileSystem->cancelClick();
+                }
                 if ($this->sceneSidebar->handlePress($x, $y, count($this->scenes), $this->active,
                     allowDrag: !$this->choosingParent && !$this->choosingInstance)
                     || $this->inspector->handlePress($x, $y, $this->active->selected)) {
                     if ($file !== null) {
-                        $this->filePress = [$file, $x, $y];
+                        $this->filePress = [$file, $x, $y, false];
                     }
                     if ($this->pathDialog !== null || $this->phpEditor !== null || $this->materialEditor !== null
                         || $this->timeline !== null || $this->animationGraph !== null || $this->overlayEditor !== null) {
@@ -1929,7 +1956,13 @@ final class SceneEditor
             $this->finishPointerGesture();
         } elseif ($this->sceneSidebar->hasNodePress()) {
             $this->sceneSidebar->dragNodeTo($this->cursorX, $this->cursorY);
-        } elseif ($this->filePress === null) {
+        } elseif ($this->filePress !== null) {
+            [, $startX, $startY, $dragged] = $this->filePress;
+            if (!$dragged && hypot($this->cursorX - $startX, $this->cursorY - $startY) >= self::LOOK_DRAG_THRESHOLD) {
+                $this->filePress[3] = true;
+                $fileSystem->cancelClick();
+            }
+        } else {
             $this->inspector->dragTo($this->cursorX);
             $this->updatePointer($this->cursorX, $this->cursorY, $window);
         }

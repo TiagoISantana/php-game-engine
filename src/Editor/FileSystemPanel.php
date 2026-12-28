@@ -14,12 +14,16 @@ final class FileSystemPanel
 {
     private const ROW = 24;
     private const LIST_OFFSET = 65;
+    private const DOUBLE_CLICK_SECONDS = 0.45;
+    private const DOUBLE_CLICK_RADIUS = 6.0;
 
     private ?string $root = null;
     private ?string $directory = null;
     /** @var list<array{name: string, path: string, folder: bool}> */
     private array $entries = [];
     private ?string $selected = null;
+    /** @var array{string, float, float, float}|null */
+    private ?array $lastPhpClick = null;
     private int $scroll = 0;
     private int $width = 0;
     private int $top = 0;
@@ -47,6 +51,7 @@ final class FileSystemPanel
 
     public function scroll(float $wheel): void
     {
+        $this->cancelClick();
         $this->scroll -= (int) round($wheel * self::ROW);
         $this->clampScroll();
     }
@@ -80,7 +85,30 @@ final class FileSystemPanel
             $this->browse($entry['path']);
         } else {
             $this->selected = $entry['path'] ?? null;
+            if ($this->selected !== ($this->lastPhpClick[0] ?? null)) {
+                $this->cancelClick();
+            }
         }
+    }
+
+    public function releaseFile(string $path, float $x, float $y, float $time): bool
+    {
+        $previous = $this->lastPhpClick;
+        $this->cancelClick();
+        if ($this->fileAt($x, $y) !== $path || strtolower(pathinfo($path, PATHINFO_EXTENSION)) !== 'php') {
+            return false;
+        }
+        if ($previous !== null && $previous[0] === $path && $time - $previous[3] <= self::DOUBLE_CLICK_SECONDS
+            && hypot($x - $previous[1], $y - $previous[2]) <= self::DOUBLE_CLICK_RADIUS) {
+            return true;
+        }
+        $this->lastPhpClick = [$path, $x, $y, $time];
+        return false;
+    }
+
+    public function cancelClick(): void
+    {
+        $this->lastPhpClick = null;
     }
 
     /** @param list<string> $paths */
@@ -119,6 +147,7 @@ final class FileSystemPanel
 
     private function refresh(): void
     {
+        $this->cancelClick();
         $this->entries = [];
         $this->readable = true;
         if ($this->directory === null) {

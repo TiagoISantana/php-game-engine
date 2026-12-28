@@ -9,7 +9,7 @@ use GLFWwindow;
 
 final class Input
 {
-    /** @var list<array{key: int, modifiers: int}|array{text: string}|array{button: int, action: int, x: float, y: float}|array{paths: list<string>, x: float, y: float}> */
+    /** @var list<array{key: int, modifiers: int}|array{text: string}|array{button: int, action: int, x: float, y: float, time: float}|array{paths: list<string>, x: float, y: float}> */
     private array $events = [];
 
     private float $scrollY = 0.0;
@@ -46,7 +46,7 @@ final class Input
         });
         glfwSetMouseButtonCallback($window, function (int $button, int $action, int $mods): void {
             [$x, $y] = $this->cursorPosition();
-            $this->events[] = ['button' => $button, 'action' => $action, 'x' => $x, 'y' => $y];
+            $this->events[] = ['button' => $button, 'action' => $action, 'x' => $x, 'y' => $y, 'time' => glfwGetTime()];
         });
         glfwSetScrollCallback($window, function (float $x, float $y): void {
             $this->scrollY += $y;
@@ -204,7 +204,7 @@ final class Input
         return $presses;
     }
 
-    /** @return list<array{key: int, modifiers: int}|array{text: string}|array{button: int, action: int, x: float, y: float}|array{paths: list<string>, x: float, y: float}> Event dispatch order. */
+    /** @return list<array{key: int, modifiers: int}|array{text: string}|array{button: int, action: int, x: float, y: float, time: float}|array{paths: list<string>, x: float, y: float}> Event dispatch order. */
     public function events(): array
     {
         return $this->events;

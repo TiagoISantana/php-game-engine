@@ -911,6 +911,7 @@ return static function (Entity $node, ProjectRuntime $game, Input $input, float 
     $node-&gt;rotation-&gt;y = $node-&gt;rotation-&gt;y + $deltaTime;
 };</code></pre>
         <p>New attachments are stored in the game manifest when you save. For file-backed scripts, the code editor applies changes to the linked PHP file. Resolve resources with <code>$game-&gt;projectDirectory()</code>, and use <code>require_once</code> for shared definitions.</p>
+        <p>Double-click any <code>.php</code> file in <strong>FileSystem</strong> to edit its source, including settings and class files. Use <strong>Apply</strong> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>S</kbd> to save it to disk.</p>
         <h3 id="game-runtime">Game-wide updates and scene changes</h3>
         <p>Open <strong>Project → Edit game.php</strong> for the shared callback. It receives <code>ProjectRuntime</code>, <code>Input</code>, and frame delta. It runs before the active scene's node scripts, animation, tweens, and physics. Each node gets its own callback on its first active frame.</p>
         <p>Use <code>$game-&gt;scene()</code> to access the running scene and <code>findEntity('Node Name')</code> to find a named object. <code>$game-&gt;switchScene('Level 2')</code> starts a named scene. For a transition, animate an overlay with a tween, switch scenes in the completion callback, then start the reveal animation in the destination.</p>

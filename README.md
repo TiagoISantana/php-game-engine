@@ -111,6 +111,8 @@ Select a node and click **New PHP Script** in the **Inspector**. The editor open
 
 Use **Edit PHP Script** to reopen an attachment or **Clear** to detach it. Existing file-backed attachments open their linked PHP file in the editor. **Project → Edit game.php** opens the project-wide callback. Save applies those file edits to disk.
 
+Double-click a `.php` file in **FileSystem** to open it in the built-in PHP editor. This works for settings files and class definitions too. Use **Apply** or **Cmd/Ctrl+S** to save the file in place.
+
 For a rotating cube, enter this code in its PHP editor.
 
 ```php
