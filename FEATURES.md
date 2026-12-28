@@ -14,6 +14,8 @@ This checklist tracks the Godot-style features available in this engine and the 
 | 3D cameras and multiple camera systems | Selectable game camera, editor camera preview, four editor views, and a renderer that accepts multiple viewports. |
 | Directional, omni, and spot lights | Editable light nodes with direct shading, plus an environment sun and ambient light. |
 | Real-time shadows | Environment sun shadow map. Scene light nodes currently provide unshadowed lighting. |
+| SSR, SSAO, and SSIL | Per-viewport screen-space reflections, ambient occlusion, and indirect lighting with adjustable strengths and world-space ranges. |
+| SDFGI | One diffuse bounce from a cached 32³ signed distance field of nearby geometry, with material color and emission. |
 | Reflection probes | Missing. The renderer has sky and screen-space reflections. |
 | Decals | Missing. |
 | Fog and volumetric effects | Screen-space distance fog. Volumetric fog and lighting are missing. |

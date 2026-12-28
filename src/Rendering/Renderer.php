@@ -70,7 +70,7 @@ final class Renderer
         'lightingEnabled', 'shadowEnabled', 'shadowMap', 'lightViewProjection', 'sunDirection', 'sunLight',
         'skyLight', 'groundLight', 'shadowStrength', 'shadowSoftness', 'shadowDistance', 'specular', 'exposure', 'eyePosition',
         'sceneLightCount', 'sceneLightPositions[0]', 'sceneLightDirections[0]', 'sceneLightColors[0]',
-        'lightingVolumeMin', 'lightingVolumeMax',
+        'lightingVolumeMin', 'lightingVolumeMax', 'sdfField', 'sdfSurface', 'sdfOriginCell', 'sdfgiStrength',
     ];
     private const VIEW_RAY_VERTEX_SHADER = <<<'GLSL'
         #version 410 core
@@ -192,6 +192,8 @@ final class Renderer
             return mix(1.0, visibility / 9.0, strength);
         }
 
+        GLSL . SdfGlobalIllumination::SHADER . <<<'GLSL'
+
         vec3 illuminate(vec3 albedo, vec3 world, vec3 normal, float reflectivity) {
             float diffuse = max(dot(normal, sunDirection), 0.0);
             float visibility = sunlightVisibility(world, diffuse);
@@ -202,7 +204,7 @@ final class Renderer
             float highlight = pow(max(dot(normal, halfway), 0.0), 48.0) * specular * reflectivity;
             vec3 baseColor = pow(clamp(albedo, 0.0, 1.0), vec3(2.2));
             bool indoors = insideLightingVolume(world);
-            vec3 hdr = (baseColor * (ambient + sunLight * diffuse * visibility)
+            vec3 hdr = (baseColor * (ambient + sunLight * diffuse * visibility + evaluateSdfgi(world, normal))
                 + sunLight * highlight * diffuse * visibility
                 + shadeSceneLights(world, normal, viewDirection, baseColor, vec3(specular * reflectivity), 48.0, indoors)) * exp2(exposure);
             return toneMap(hdr * (indoors ? lightingVolumeMax.w : 1.0));
@@ -253,7 +255,7 @@ final class Renderer
             vec3 f0 = mix(vec3(0.04), linearAlbedo, metallic);
             vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(normal, view), 0.0, 1.0), 5.0);
             float glint = pow(max(dot(normal, halfway), 0.0), mix(128.0, 4.0, roughness));
-            vec3 diffuse = linearAlbedo * (1.0 - metallic) * (ambient + sunLight * lit);
+            vec3 diffuse = linearAlbedo * (1.0 - metallic) * (ambient + sunLight * lit + evaluateSdfgi(world, normal));
             vec3 reflection = fresnel * (reflectedSky + sunLight * glint * lit * (0.2 + specular));
             bool indoors = insideLightingVolume(world);
             vec3 extra = shadeSceneLights(world, normal, view, linearAlbedo * (1.0 - metallic),
@@ -281,6 +283,7 @@ final class Renderer
     private ?string $shaderError = null;
     private ?string $textureError = null;
     private ?PostProcessing $postProcessing = null;
+    private ?SdfGlobalIllumination $sdfgi = null;
     private ?ParticlePass $particlePass = null;
     private ?int $viewportVertexArray = null;
     private ?int $skyProgram = null;
@@ -337,7 +340,9 @@ final class Renderer
                 } else {
                     color = lightingEnabled ? illuminate(vertexColor, worldPosition, normal, 1.0) : vertexColor;
                 }
-                float alpha = writeReflectionMask ? (materialEnabled ? materialSettings.y : 0.0) : 1.0;
+                float gloss = 1.0 - materialSettings.x;
+                float reflectance = (0.04 + 0.96 * materialSettings.y) * gloss * gloss;
+                float alpha = writeReflectionMask ? (materialEnabled ? reflectance : 0.0) : 1.0;
                 fragmentColor = vec4(color, alpha);
             }
             GLSL;
@@ -458,6 +463,22 @@ final class Renderer
         glBindTexture(GL_TEXTURE_2D, $this->shadowTexture);
         glActiveTexture(GL_TEXTURE0);
         $this->updateSkyImages($lighting?->enabled ? $lighting : null);
+        $sdfView = null;
+        if ($lighting?->enabled && $lighting->sdfgiStrength > 0.0) {
+            foreach ($views as $view) {
+                if ($view->kind === ViewportKind::Perspective) {
+                    $sdfView = $view;
+                    break;
+                }
+            }
+        }
+        if ($sdfView === null) {
+            $this->sdfgi?->clear();
+        } else {
+            $this->sdfgi ??= new SdfGlobalIllumination();
+            $this->sdfgi->update($scene, $sdfView->eye, $lighting->sdfgiRange);
+            $this->sdfgi->bind();
+        }
         $postActive = $width > 0 && $height > 0 && PostProcessing::enabled($lighting, $views);
         $displayViewport = null;
         $view = $views[0] ?? null;
@@ -537,7 +558,7 @@ final class Renderer
                     'albedoTextureEnabled', 'meshUvEnabled', 'albedoImage', 'albedoUvTransform', 'meshMinimum', 'meshSize']);
             if ($program !== $previous) {
                 glUseProgram($program);
-                $this->setLighting($program, $lighting, $view->eye, $direction, $lightMatrix, $lights, $shadowDistance);
+                $this->setLighting($program, $lighting, $view->eye, $direction, $lightMatrix, $lights, $shadowDistance, $perspective);
                 glUniform1f($uniforms['surfaceTime'], $time);
                 glUniform1i($uniforms['writeReflectionMask'], (int) $postActive);
                 glUniform1i($uniforms['albedoImage'], 0);
@@ -878,7 +899,16 @@ final class Renderer
     }
 
     /** @param array{int, FloatBuffer, FloatBuffer, FloatBuffer}|null $lights */
-    private function setLighting(int $program, ?GlobalLighting $lighting, Vec3 $eye, ?Vec3 $direction, ?Mat4 $lightMatrix, ?array $lights = null, float $shadowDistance = 0.0): void
+    private function setLighting(
+        int $program,
+        ?GlobalLighting $lighting,
+        Vec3 $eye,
+        ?Vec3 $direction,
+        ?Mat4 $lightMatrix,
+        ?array $lights = null,
+        float $shadowDistance = 0.0,
+        bool $withSdfgi = false,
+    ): void
     {
         if (!isset($this->lightingUniforms[$program])) {
             foreach (self::LIGHT_UNIFORMS as $uniform) {
@@ -891,6 +921,11 @@ final class Renderer
         glUniform1i($uniforms['lightingEnabled'], (int) $enabled);
         glUniform1i($uniforms['shadowMap'], 1);
         glUniform1i($uniforms['sceneLightCount'], $lights[0] ?? 0);
+        if ($withSdfgi && $environment && $this->sdfgi !== null) {
+            $this->sdfgi->setUniforms($uniforms, $lighting->sdfgiStrength);
+        } else {
+            glUniform1f($uniforms['sdfgiStrength'], 0.0);
+        }
         if (!$enabled) {
             return;
         }

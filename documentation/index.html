@@ -444,7 +444,7 @@ $prop-&gt;setWorldPosition(new Vec3(4, 0, -2));</code></pre>
         <p>Use <strong>Lighting</strong> beside the Inspector to set the environment sun's color, intensity, azimuth, elevation, and specular highlights. Adjust ambient intensity, ground color, exposure, shadow strength, and shadow softness. <strong>Reset lighting</strong> restores defaults.</p>
         <p>Add a <strong>DirectionalLight3D</strong>, <strong>OmniLight3D</strong>, or <strong>SpotLight3D</strong> from the toolbar. Set each light's energy and RGB. For an omni or spot light, set range in world units. Rotate a spot to aim it and use <strong>Spot Angle Deg</strong> for the cone. The renderer shades up to 16 scene lights plus the environment sun. The environment sun provides real-time shadow maps.</p>
         <p>For an image sky, open <strong>Lighting → Sky → Load HDR or JPEG</strong> and select a 2:1 equirectangular panorama in Radiance HDR or JPEG. You can also drop it on the sky field. Click <strong>Clear</strong> to use the procedural sky. <strong>Sky color</strong> tints the procedural sky and ambient light. HDR loading uses PHP-GLFW's floating-point textures.</p>
-        <p>Use <strong>+ Add → Fog</strong> to enable distance fog. Set density and color in <strong>Lighting</strong>. Set density to zero to clear the fog. Scroll to the environment and post-processing controls for ambient occlusion, indirect bounce, screen-space reflections, bloom, and vignette. Indirect bounce approximates diffuse global illumination using nearby visible surfaces. Metallic materials reflect the sky.</p>
+        <p>Use <strong>+ Add → Fog</strong> to enable distance fog. Set density and color in <strong>Lighting</strong>. Set density to zero to clear the fog. The <strong>Post-processing</strong> section controls bloom and vignette.</p>
         <details class="example">
           <summary>Change the environment from PHP</summary>
           <p>Use the active scene's <code>lighting</code> object to animate sun or fog values. <code>setSkyBlend($imagePath, $weight)</code> blends a second sky image using a weight from 0 to 1. <code>setLightingVolume($bounds, $brightness)</code> controls lighting intensity inside a world-space box. Set a light's <code>limitToLightingVolume</code> flag to keep its contribution inside that box. Apply the sky blend and lighting volume at runtime.</p>
@@ -503,6 +503,30 @@ $lighting-&gt;setLightingVolume(
     0.25,
 );
 $lantern-&gt;limitToLightingVolume = true;</code></pre>
+        </details>
+        <h3 id="indirect-lighting">SSR, SSAO, SSIL, and SDFGI</h3>
+        <p>Open <strong>Lighting</strong> and scroll to <strong>Screen-space lighting</strong> or <strong>World-space lighting</strong>. Increase an effect's strength to preview it in perspective. Set the strength to zero to disable it. Save the project to keep your settings for Play and exports.</p>
+        <ul>
+          <li><strong>Screen-space reflections (SSR).</strong> Reflects visible scene geometry. Use low roughness and higher metallic values on reflective surfaces. <strong>SSR distance</strong> controls how far rays travel in world units.</li>
+          <li><strong>Screen-space ambient occlusion (SSAO).</strong> Darkens nearby contacts and creases. <strong>SSAO radius</strong> controls how far the pass looks for occluders.</li>
+          <li><strong>Screen-space indirect lighting (SSIL).</strong> Samples nearby visible surfaces for diffuse color bleed. Use <strong>SSIL radius</strong> to set the neighborhood in world units.</li>
+          <li><strong>Signed distance field global illumination (SDFGI).</strong> Traces a diffuse bounce through nearby geometry, including surfaces outside the view. Static mesh triangles, material tint, and emission contribute to a camera-local 32³ field. <strong>SDFGI range</strong> sets the volume's half-width. A smaller range preserves more nearby detail. Skinned meshes, rigid bodies, and nodes in the <code>no_sdfgi</code> group receive the effect without contributing triangles.</li>
+        </ul>
+        <details class="example">
+          <summary>PHP example · Enable all four effects in a scene</summary>
+          <p>Run once in <code>game.php</code>. For a quick comparison, add a brightly colored emissive wall near a matte surface. Compare <strong>SDFGI strength</strong> at zero and at 0.55 with the emissive wall outside the viewport.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\GlobalLighting;
+
+$lighting = $game-&gt;scene()-&gt;lighting ??= new GlobalLighting();
+$lighting-&gt;enabled = true;
+$lighting-&gt;screenReflections = 0.6; // SSR
+$lighting-&gt;ssrDistance = 12.0;
+$lighting-&gt;ambientOcclusion = 0.35; // SSAO
+$lighting-&gt;ssaoRadius = 1.5;
+$lighting-&gt;indirectLight = 0.2;      // SSIL
+$lighting-&gt;ssilRadius = 2.0;
+$lighting-&gt;sdfgiStrength = 0.55;
+$lighting-&gt;sdfgiRange = 9.0;</code></pre>
         </details>
         <h3 id="materials">Materials and shaders</h3>
         <p>Select a mesh and choose <strong>New Material</strong> or <strong>Edit Material</strong>. Set albedo, roughness, metallic response, and emission. Use <strong>Load Texture</strong> for an image and <strong>Clear Texture</strong> to return to a solid color. UVs come from the model when available, and other meshes use box projection. Use <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>V</kbd> in the material dialog to reuse a material.</p>
@@ -1328,7 +1352,7 @@ php main.php --export "../My Game" "../Builds/My Game Linux" linux "/path/to/lin
               <tr><th scope="row"><a href="#editor">Editor</a></th><td>Infinite grid, four views, camera preview, object selection, transform gizmos, snapping, undo and redo, unsaved changes prompt, and current-scene Play.</td></tr>
               <tr><th scope="row"><a href="#scenes">Scenes and resources</a></th><td>Node hierarchy, drag-to-reparent and reorder, scene instances, inheritance, shared meshes and materials, node groups, signals, and saved project settings.</td></tr>
               <tr><th scope="row"><a href="#assets">Asset workflow</a></th><td>FileSystem browser and drag and drop, OBJ with MTL materials and UVs, glTF and GLB, FBX meshes, rigged COLLADA and Blender files, image textures, and XCF conversion.</td></tr>
-              <tr><th scope="row"><a href="#rendering">3D rendering</a></th><td>MeshInstance3D, procedural meshes, heightfields, scene lights, sun shadows, HDR skies, fog, screen-space effects, GPU particles, physical material properties, and visual and GLSL material shaders.</td></tr>
+              <tr><th scope="row"><a href="#rendering">3D rendering</a></th><td>MeshInstance3D, procedural meshes, heightfields, scene lights, sun shadows, HDR skies, fog, SSR, SSAO, SSIL, SDFGI, GPU particles, physical material properties, and visual and GLSL material shaders.</td></tr>
               <tr><th scope="row"><a href="#camera-effects">Cameras and performance</a></th><td>Selectable active camera, six camera view presets, per-view frustum culling, visibility ranges, and mesh LOD through PHP.</td></tr>
               <tr><th scope="row"><a href="#physics">Physics</a></th><td>Static and rigid bodies, swept box collision, static triangle collision, collision layers and masks, gravity, ray and shape queries, and Area3D signals and connections.</td></tr>
               <tr><th scope="row"><a href="#animation">Animation</a></th><td>AnimationPlayer clips and timeline, AnimationTree state graph, one-dimensional blend spaces, crossfades, live preview, scrubbing and frame stepping, Skeleton3D, bone attachments, skinning, rotation retargeting, procedural poses, and tweens.</td></tr>
@@ -1344,7 +1368,7 @@ php main.php --export "../My Game" "../Builds/My Game Linux" linux "/path/to/lin
         <p>Use these limits when planning workflows that depend on specific Godot features.</p>
         <dl class="troubleshooting">
           <dt>3D rendering and modeling</dt>
-          <dd>Indirect lighting and some reflections use screen-space effects. Reflection probes, baked lightmaps, volumetric fog, decals, normal and displacement maps, occlusion culling, GridMap, CSG tools, and 3D navigation are unavailable.</dd>
+          <dd>Screen-space effects sample visible geometry. SDFGI uses one camera-local volume with one diffuse bounce. Reflection probes, baked lightmaps, volumetric fog, decals, normal and displacement maps, occlusion culling, GridMap, CSG tools, and 3D navigation are unavailable.</dd>
           <dt>Physics</dt>
           <dd>Rigid bodies use linear box motion. Mesh collision uses static triangles. The engine has no vehicle, soft-body, ragdoll, joint, or physics interpolation system.</dd>
           <dt>Animation</dt>

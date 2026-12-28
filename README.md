@@ -159,7 +159,14 @@ vec3 surface(vec3 albedo, vec3 world, vec3 normal, float time) {
 
 Choose **Add → Fog** to add distance fog to the current scene and open the **Lighting** tab. Adjust **Fog density** and **Fog color** to preview changes live. Set density to zero to turn fog off. Adding fog enables scene lighting if needed. Play mode uses the current settings. Save the project to use them in the standalone game.
 
-Scroll the **Lighting** tab to **Environment** and **Post-processing** to adjust ambient occlusion, indirect bounce, reflections, bloom, and vignette. Metallic materials reflect the sky and can receive screen-space reflections. Indirect bounce estimates diffuse light transfer from nearby visible surfaces. The screen-space effects sample each perspective viewport separately.
+Scroll the **Lighting** tab to **Screen-space lighting** and **World-space lighting**. Set an effect's strength above zero to enable it. Save the project to use the settings in Play and exports.
+
+- **SSR** traces reflections across the current viewport. Lower a material's roughness and raise metallic for stronger reflections. **SSR distance** sets the trace length in world units.
+- **SSAO** adds contact shading around corners and between nearby surfaces. **SSAO radius** sets the world-space neighborhood.
+- **SSIL** adds diffuse color from nearby lit surfaces visible to the camera. **SSIL radius** sets its world-space neighborhood.
+- **SDFGI** traces one diffuse bounce through a signed distance field built from nearby scene meshes. It uses material colors, emission, and scene lighting, including surfaces outside the camera view. **SDFGI range** sets the half-width of the camera-centered volume in world units. The 32³ field is rebuilt when its coverage or geometry changes. Skinned meshes, rigid bodies, and nodes in the `no_sdfgi` group receive lighting without contributing geometry to the field.
+
+Use **Post-processing** to adjust bloom and vignette. SSR, SSAO, and SSIL work independently in each perspective viewport.
 
 **+ Add → GPU Particles** adds a looping emitter. The Inspector controls the amount, lifetime, speed, and point size. Particle positions and fades are evaluated by the GPU in the viewport and runtime.
 

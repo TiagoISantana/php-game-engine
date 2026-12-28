@@ -31,8 +31,13 @@ final class GlobalLighting
     /** @var array{float, float, float} */
     public array $fogColor = [0.64, 0.72, 0.82];
     public float $ambientOcclusion = 0.0;
+    public float $ssaoRadius = 1.85;
     public float $indirectLight = 0.0;
+    public float $ssilRadius = 2.5;
     public float $screenReflections = 0.0;
+    public float $ssrDistance = 12.0;
+    public float $sdfgiStrength = 0.0;
+    public float $sdfgiRange = 10.0;
     public float $bloom = 0.0;
     public float $vignette = 0.0;
     /** @var array{string, float}|null Runtime sky image and its blend weight. */

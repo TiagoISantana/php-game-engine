@@ -34,6 +34,7 @@ final class PostProcessing
         uniform vec3 eye;
         uniform vec3 fogColor;
         uniform vec4 environment;
+        uniform vec3 effectRanges;
         uniform vec2 post;
         uniform int cameraEffect;
         uniform float effectTime;
@@ -110,24 +111,108 @@ final class PostProcessing
             vec2(1,0), vec2(.707,.707), vec2(0,1), vec2(-.707,.707),
             vec2(-1,0), vec2(-.707,-.707), vec2(0,-1), vec2(.707,-.707)
         );
+        vec3 neighborOffset(vec2 local, vec3 p) {
+            if (!inside(local)) return vec3(0.0);
+            float depth = depthAt(local);
+            return depth < 0.999999 ? position(local, depth) - p : vec3(0.0);
+        }
+        vec3 normalAt(vec2 local, vec3 p) {
+            vec3 left = -neighborOffset(local - vec2(pixel.x, 0.0), p);
+            vec3 right = neighborOffset(local + vec2(pixel.x, 0.0), p);
+            vec3 down = -neighborOffset(local - vec2(0.0, pixel.y), p);
+            vec3 up = neighborOffset(local + vec2(0.0, pixel.y), p);
+            float l = length(left), r = length(right), d = length(down), u = length(up);
+            vec3 x = r > 0.0 && (l == 0.0 || r < l) ? right : left;
+            vec3 y = u > 0.0 && (d == 0.0 || u < d) ? up : down;
+            vec3 normal = cross(x, y);
+            normal /= max(length(normal), 1e-8);
+            return dot(normal, eye - p) < 0.0 ? -normal : normal;
+        }
+
+        bool projectRayPoint(vec3 p, out vec2 local, out float depth) {
+            vec4 clip = viewProjection * vec4(p, 1.0);
+            if (clip.w <= 0.0) return false;
+            vec3 projected = clip.xyz / clip.w * 0.5 + 0.5;
+            local = projected.xy;
+            depth = projected.z;
+            return inside(local) && depth > 0.0 && depth < 1.0;
+        }
+
         vec3 screenReflection(vec3 p, vec3 normal, vec3 base, float amount) {
             vec3 ray = reflect(normalize(p - eye), normal);
-            for (int i = 1; i <= 18; ++i) {
-                float stride = float(i);
-                vec3 test = p + normal * 0.08 + ray * (0.09 * stride + 0.015 * stride * stride);
-                vec4 clip = viewProjection * vec4(test, 1.0);
-                if (clip.w <= 0.0) break;
-                vec2 local = clip.xy / clip.w * 0.5 + 0.5;
-                if (!inside(local)) break;
+            vec3 start = p + normal * 0.05;
+            float distanceLimit = effectRanges.z;
+            float previous = 0.06;
+            for (int i = 1; i <= 24; ++i) {
+                float fraction = float(i) / 24.0;
+                float travelled = 0.06 + (distanceLimit - 0.06) * mix(fraction, fraction * fraction, 0.72);
+                vec2 local;
+                float rayDepth;
+                if (!projectRayPoint(start + ray * travelled, local, rayDepth)) break;
                 float sampleDepth = depthAt(local);
-                float rayDepth = clip.z / clip.w * 0.5 + 0.5;
-                if (sampleDepth >= 0.999999 || rayDepth <= sampleDepth) continue;
+                if (sampleDepth >= 0.999999 || rayDepth <= sampleDepth) {
+                    previous = travelled;
+                    continue;
+                }
+                // Refine the crossing instead of reflecting the closest coarse march sample.
+                float low = previous;
+                float high = travelled;
+                previous = travelled;
+                for (int step = 0; step < 5; ++step) {
+                    float middle = (low + high) * 0.5;
+                    if (projectRayPoint(start + ray * middle, local, rayDepth) && rayDepth > depthAt(local)) {
+                        high = middle;
+                    } else {
+                        low = middle;
+                    }
+                }
+                vec3 rayHit = start + ray * high;
+                if (!projectRayPoint(rayHit, local, rayDepth)) continue;
+                sampleDepth = depthAt(local);
+                if (sampleDepth >= 0.999999) continue;
                 vec3 hit = position(local, sampleDepth);
-                if (length(hit - test) >= 0.10 + 0.035 * stride || length(hit - p) < 0.16) continue;
-                float edge = smoothstep(0.0, 0.13, min(min(local.x, local.y), min(1.0 - local.x, 1.0 - local.y)));
-                return mix(base, texture(sceneColor, textureUV(local)).rgb, 0.7 * amount * edge);
+                if (length(hit - rayHit) > 0.12 + high * 0.014 || length(hit - p) < 0.16) continue;
+                vec2 margin = min(local, 1.0 - local);
+                float edge = smoothstep(0.0, 0.12, min(margin.x, margin.y));
+                float fade = 1.0 - smoothstep(distanceLimit * 0.65, distanceLimit, high);
+                return mix(base, texture(sceneColor, textureUV(local)).rgb, amount * edge * fade);
             }
             return base;
+        }
+
+        float diffuseInfluence(vec2 nearby, vec3 p, vec3 normal, float radius) {
+            if (!inside(nearby)) return 0.0;
+            float depth = depthAt(nearby);
+            if (depth >= 0.999999) return 0.0;
+            vec3 delta = position(nearby, depth) - p;
+            float distance = length(delta);
+            float cosine = max(0.0, dot(normal, delta) / max(distance, 0.001) - 0.06);
+            return cosine * (1.0 - smoothstep(radius * 0.12, radius, distance));
+        }
+
+        vec3 screenDiffuse(vec2 local, vec3 p, vec3 normal, vec3 color) {
+            float viewDepth = (viewProjection * vec4(p, 1.0)).w;
+            float focal = length(vec3(viewProjection[0][1], viewProjection[1][1], viewProjection[2][1]));
+            vec2 radiusPixels = clamp(focal * effectRanges.xy * 0.5 / (max(0.2, viewDepth) * pixel.y), 2.0, 96.0);
+            float occlusion = 0.0;
+            vec3 bounce = vec3(0.0);
+            for (int i = 0; i < 8; ++i) {
+                for (int ringIndex = 0; ringIndex < 2; ++ringIndex) {
+                    float distanceFraction = ringIndex == 0 ? 0.38 : 0.9;
+                    vec2 direction = ringIndex == 0 ? ring[i] : normalize(ring[i] + ring[(i + 1) % 8]);
+                    vec2 offset = direction * pixel;
+                    if (environment.y > 0.0) {
+                        vec2 nearby = local + offset * max(1.0, radiusPixels.x * distanceFraction);
+                        occlusion += diffuseInfluence(nearby, p, normal, effectRanges.x);
+                    }
+                    if (environment.z > 0.0) {
+                        vec2 nearby = local + offset * max(1.0, radiusPixels.y * distanceFraction);
+                        float influence = diffuseInfluence(nearby, p, normal, effectRanges.y);
+                        if (influence > 0.0) bounce += texture(sceneColor, textureUV(nearby)).rgb * influence;
+                    }
+                }
+            }
+            return color * (1.0 - environment.y * clamp(occlusion * 0.13, 0.0, 0.65)) + bounce * (environment.z * 0.065);
         }
 
         void main() {
@@ -135,41 +220,18 @@ final class PostProcessing
             vec4 surface = texture(sceneColor, textureUV(local));
             vec3 color = surface.rgb;
             float depth = depthAt(local);
-            vec3 p = position(local, depth);
-            vec3 crossNormal = cross(dFdx(p), dFdy(p));
             if (depth < 0.999999 && any(greaterThan(environment, vec4(0.0)))) {
-                if (cameraEffect == PSX && any(greaterThan(environment.yzw, vec3(0.0)))) {
-                    // Snapped sample coordinates are constant inside a pixel block.
-                    vec2 sx = local + vec2(pixel.x, 0.0);
-                    vec2 sy = local + vec2(0.0, pixel.y);
-                    crossNormal = cross(position(sx, depthAt(sx)) - p, position(sy, depthAt(sy)) - p);
-                }
-                vec3 normal = crossNormal / max(1e-8, length(crossNormal));
-                if (dot(normal, eye - p) < 0.0) normal = -normal;
-                float eyeDistance = length(p - eye);
-                if (environment.w > 0.0 && surface.a > 0.02) {
-                    color = screenReflection(p, normal, color, environment.w * surface.a);
-                }
-                if (environment.y + environment.z > 0.0) {
-                    float occlusion = 0.0;
-                    vec3 bounce = vec3(0.0);
-                    for (int i = 0; i < 8; ++i) {
-                        vec2 offset = ring[i] * pixel * clamp(82.0 / max(1.0, eyeDistance), 4.0, 20.0);
-                        vec2 nearby = local + offset;
-                        if (!inside(nearby)) continue;
-                        float nearbyDepth = depthAt(nearby);
-                        if (nearbyDepth >= 0.999999) continue;
-                        vec3 delta = position(nearby, nearbyDepth) - p;
-                        float distanceToSample = length(delta);
-                        float cosine = max(0.0, dot(normal, delta) / max(distanceToSample, 0.001) - 0.04);
-                        float influence = cosine * (1.0 - smoothstep(0.15, 1.85, distanceToSample));
-                        occlusion += influence;
-                        bounce += texture(sceneColor, textureUV(nearby)).rgb * influence;
+                vec3 p = position(local, depth);
+                bool diffuseEffects = environment.y + environment.z > 0.0;
+                bool reflectSurface = environment.w > 0.0 && surface.a > 0.01;
+                if (diffuseEffects || reflectSurface) {
+                    vec3 normal = normalAt(local, p);
+                    if (dot(normal, normal) > 0.5) {
+                        if (diffuseEffects) color = screenDiffuse(local, p, normal, color);
+                        if (reflectSurface) color = screenReflection(p, normal, color, environment.w * surface.a);
                     }
-                    color *= 1.0 - environment.y * clamp(occlusion * 0.16, 0.0, 0.55);
-                    color += bounce * environment.z * 0.10;
                 }
-                color = mix(color, fogColor, 1.0 - exp(-eyeDistance * environment.x));
+                color = mix(color, fogColor, 1.0 - exp(-length(p - eye) * environment.x));
             }
             if (post.x > 0.0) {
                 vec3 glow = vec3(0.0);
@@ -213,7 +275,7 @@ final class PostProcessing
     {
         $this->program = Renderer::createProgram(self::VERTEX, self::FRAGMENT);
         foreach (['sceneColor', 'sceneDepth', 'viewportRect', 'pixel', 'viewProjection', 'inverseViewProjection',
-            'eye', 'fogColor', 'environment', 'post', 'cameraEffect', 'effectTime'] as $name) {
+            'eye', 'fogColor', 'environment', 'effectRanges', 'post', 'cameraEffect', 'effectTime'] as $name) {
             $this->uniforms[$name] = glGetUniformLocation($this->program, $name);
         }
         glGenTextures(2, $color, $depth);
@@ -296,6 +358,8 @@ final class PostProcessing
             if ($view->kind === ViewportKind::Perspective && $lighting?->enabled) {
                 glUniform4f($locations['environment'], $lighting->fogDensity, $lighting->ambientOcclusion,
                     $lighting->indirectLight, $lighting->screenReflections);
+                glUniform3f($locations['effectRanges'], max(0.25, min(4.0, $lighting->ssaoRadius)),
+                    max(0.25, min(5.0, $lighting->ssilRadius)), max(2.0, min(32.0, $lighting->ssrDistance)));
                 glUniform2f($locations['post'], $lighting->bloom, $lighting->vignette);
             } else {
                 glUniform4f($locations['environment'], 0.0, 0.0, 0.0, 0.0);
