@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+
+namespace GameEngine\Editor;
+
+use Closure;
+use GameEngine\Input;
+use GameEngine\Project\AssetPath;
+use GameEngine\Project\ExportOptions;
+use GameEngine\Project\ExportPlatform;
+use GameEngine\Project\MacAppIcon;
+use GameEngine\Project\PortableAppIcon;
+use GameEngine\Project\PortablePhpRuntime;
+use GameEngine\Project\Project;
+use GameEngine\Project\ProjectBuild;
+use GL\VectorGraphics\VGContext;
+use RuntimeException;
+
+/** @internal Configures the selected platform's build. */
+final class ExportDialog
+{
+    private TextDialog|AnimationChoice|null $dialog = null;
+    private ExportPlatform $platform;
+    private string $error = '';
+    private bool $exported = false;
+
+    /** @param array<string, ExportOptions> $options @param Closure(string, ExportPlatform, array): void $export */
+    public function __construct(
+        private readonly Project $project,
+        private array $options,
+        private readonly Closure $export,
+    ) {
+        $this->platform = ExportPlatform::host();
+    }
+
+    public function update(Input $input, int $width, int $height): bool
+    {
+        if ($this->dialog !== null) {
+            if ($this->dialog->update($input, $width, $height)) {
+                $this->dialog = null;
+            }
+            return $this->exported;
+        }
+        if (!$input->isFocused()) {
+            return false;
+        }
+        if ($input->wasPressed(GLFW_KEY_ESCAPE)) {
+            return true;
+        }
+        foreach ($input->mousePresses(GLFW_MOUSE_BUTTON_LEFT) as [$x, $y]) {
+            foreach ($this->buttons($this->panel($width, $height)) as $action => [$bounds, , , $enabled]) {
+                if (!$enabled || !AnimationUi::hit($bounds, $x, $y)) {
+                    continue;
+                }
+                if ($action === 'cancel') {
+                    return true;
+                }
+                $this->error = '';
+                try {
+                    match ($action) {
+                        'platform' => $this->choosePlatform(),
+                        'name' => $this->editName(),
+                        'icon' => $this->chooseIcon(),
+                        'default' => $this->setIcon(null),
+                        'runtime' => $this->chooseRuntime(),
+                        'export' => $this->chooseDestination(),
+                    };
+                } catch (RuntimeException $error) {
+                    $this->error = $error->getMessage();
+                }
+                return $this->exported;
+            }
+        }
+        return false;
+    }
+
+    public function draw(VGContext $context, int $width, int $height): void
+    {
+        [$left, $top, $panelWidth, $panelHeight] = $panel = $this->panel($width, $height);
+        AnimationUi::rect($context, 0, 0, $width, $height, [3, 6, 11, 164]);
+        AnimationUi::rect($context, $left, $top, $panelWidth, $panelHeight, AnimationUi::PANEL, 6);
+        AnimationUi::text($context, 'Export Build', $left + 14, $top + 17, $panelWidth - 28);
+        AnimationUi::text($context, 'App Name', $left + 14, $top + 76, $panelWidth - 28, AnimationUi::MUTED);
+        AnimationUi::text($context, 'App Icon', $left + 14, $top + 130, $panelWidth - 28, AnimationUi::MUTED);
+        $icon = $this->settings()->iconPath;
+        AnimationUi::text($context, $icon === null ? 'Default icon' : basename($icon),
+            $left + 14, $top + 149, $panelWidth - 28);
+        if ($this->platform !== ExportPlatform::MacOS) {
+            $runtime = $this->settings()->runtimePath;
+            AnimationUi::text($context, $runtime ?? 'Select a portable PHP runtime with PHP-GLFW',
+                $left + 14, $top + 231, $panelWidth - 28, AnimationUi::MUTED);
+        }
+        foreach ($this->buttons($panel) as [$bounds, $label, $active, $enabled]) {
+            AnimationUi::button($context, $bounds, $label, $active, $enabled);
+        }
+        if ($this->error !== '') {
+            AnimationUi::text($context, $this->error, $left + 14, $top + $panelHeight - 64, $panelWidth - 28, AnimationUi::WARM);
+        }
+        $this->dialog?->draw($context, $width, $height);
+    }
+
+    private function choosePlatform(): void
+    {
+        $labels = [];
+        foreach (ExportPlatform::cases() as $platform) {
+            $labels[$platform->value] = $platform->label();
+        }
+        $this->dialog = new AnimationChoice('Choose Export Platform', $labels, function (string $platform): void {
+            $this->platform = ExportPlatform::from($platform);
+        });
+    }
+
+    private function editName(): void
+    {
+        $this->dialog = new TextDialog('App Name', 'Leave blank to use the project name', 'Apply',
+            function (string $name): void {
+                $options = $this->settings();
+                $this->options[$this->platform->value] = new ExportOptions($name, $options->iconPath, $options->runtimePath, $this->platform);
+            }, path: $this->appName(), placeholder: 'Use project name');
+    }
+
+    private function chooseIcon(): void
+    {
+        $notice = '';
+        $icon = $this->settings()->iconPath;
+        $formats = match ($this->platform) {
+            ExportPlatform::MacOS => 'ICNS, PNG, or JPEG',
+            ExportPlatform::Windows => 'ICO, PNG, or JPEG',
+            ExportPlatform::Linux => 'PNG or JPEG',
+        };
+        if (MacFilePicker::isAvailable()) {
+            try {
+                $directory = $icon === null ? $this->project->directory : dirname($icon);
+                $path = MacFilePicker::choose('Choose a ' . $formats . ' app icon', $directory);
+            } catch (RuntimeException $error) {
+                $notice = $error->getMessage();
+            }
+            if ($notice === '') {
+                if ($path !== null) {
+                    $this->assignIcon($path);
+                }
+                return;
+            }
+        }
+        $this->dialog = new TextDialog('App Icon', 'Path to a ' . $formats . ' file', 'Choose',
+            $this->assignIcon(...), path: $icon ?? '', notice: $notice);
+    }
+
+    private function assignIcon(string $path): void
+    {
+        $absolute = AssetPath::absolute($path, $this->project->directory);
+        if ($this->platform === ExportPlatform::MacOS) {
+            MacAppIcon::check($absolute);
+        } else {
+            PortableAppIcon::check($absolute, $this->platform);
+        }
+        $this->setIcon($absolute);
+    }
+
+    private function setIcon(?string $icon): void
+    {
+        $options = $this->settings();
+        $this->options[$this->platform->value] = new ExportOptions($options->name, $icon, $options->runtimePath, $this->platform);
+    }
+
+    private function chooseRuntime(): void
+    {
+        $options = $this->settings();
+        $apply = function (string $folder) use ($options): void {
+            $absolute = AssetPath::absolute($folder, $this->project->directory);
+            $runtime = PortablePhpRuntime::directory($absolute, $this->platform);
+            $this->options[$this->platform->value] = new ExportOptions($options->name, $options->iconPath, $runtime, $this->platform);
+        };
+        $notice = '';
+        if (MacFilePicker::isAvailable()) {
+            try {
+                $folder = MacFilePicker::chooseFolder('Choose the ' . $this->platform->label() . ' PHP runtime folder',
+                    $options->runtimePath ?? $this->project->directory);
+            } catch (RuntimeException $error) {
+                $notice = $error->getMessage();
+            }
+            if ($notice === '') {
+                if ($folder !== null) {
+                    $apply($folder);
+                }
+                return;
+            }
+        }
+        $this->dialog = new TextDialog('PHP Runtime', 'Folder containing PHP and PHP-GLFW', 'Choose',
+            $apply, path: $options->runtimePath ?? '', notice: $notice);
+    }
+
+    private function chooseDestination(): void
+    {
+        $parent = dirname($this->project->directory);
+        $notice = '';
+        $mac = $this->platform === ExportPlatform::MacOS;
+        if ($mac && PHP_OS_FAMILY !== 'Darwin') {
+            throw new RuntimeException('Build macOS apps on a Mac.');
+        }
+        if (!$mac && $this->settings()->runtimePath === null) {
+            throw new RuntimeException('Choose a ' . $this->platform->label() . ' PHP runtime.');
+        }
+        $name = $mac ? $this->appName() : $this->appName() . ' ' . $this->platform->label();
+        $suffix = $mac ? '.app' : '';
+        if (MacFilePicker::isAvailable()) {
+            try {
+                $folder = MacFilePicker::chooseFolder('Choose where to create the ' . $this->platform->label() . ' build', $parent);
+            } catch (RuntimeException $error) {
+                $notice = $error->getMessage();
+            }
+            if ($notice === '') {
+                if ($folder !== null) {
+                    $this->exportTo(ProjectBuild::availablePath($folder, $name, $suffix));
+                }
+                return;
+            }
+        }
+        $this->dialog = new TextDialog('Export Build', 'Path for the new ' . $this->platform->label() . ' build', 'Export', $this->exportTo(...),
+            path: ProjectBuild::availablePath($parent, $name, $suffix), notice: $notice);
+    }
+
+    private function exportTo(string $path): void
+    {
+        ($this->export)($path, $this->platform, $this->options);
+        $this->exported = true;
+    }
+
+    private function appName(): string
+    {
+        return $this->settings()->name ?? $this->project->name();
+    }
+
+    private function settings(): ExportOptions
+    {
+        return $this->options[$this->platform->value] ?? new ExportOptions();
+    }
+
+    /** @return array{int, int, int, int} */
+    private function panel(int $width, int $height): array
+    {
+        $w = min(520, max(1, $width - 24));
+        $h = $this->platform === ExportPlatform::MacOS ? 260 : 314;
+        return [intdiv($width - $w, 2), max(0, intdiv($height - $h, 2)), $w, $h];
+    }
+
+    private function buttons(array $panel): array
+    {
+        [$left, $top, $width, $height] = $panel;
+        $buttons = [
+            'platform' => [[$left + 14, $top + 37, $width - 28, 28], 'Platform  ' . $this->platform->label(), false, true],
+            'name' => [[$left + 14, $top + 91, $width - 28, 29], $this->appName(), false, true],
+            'icon' => [[$left + 14, $top + 164, 106, 26], 'Choose Icon', false, true],
+            'default' => [[$left + 128, $top + 164, 108, 26], 'Use Default', false, $this->settings()->iconPath !== null],
+            'cancel' => [[$left + 14, $top + $height - 44, 78, 30], 'Cancel', false, true],
+            'export' => [[$left + $width - 102, $top + $height - 44, 88, 30], 'Export', true, true],
+        ];
+        if ($this->platform !== ExportPlatform::MacOS) {
+            $buttons['runtime'] = [[$left + 14, $top + 197, 175, 26], 'Choose PHP Runtime', false, true];
+        }
+        return $buttons;
+    }
+}

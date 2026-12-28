@@ -1,0 +1,1373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The PHP Game Engine manual. Learn the editor, build 3D scenes, write PHP gameplay, and export a standalone game.">
+  <title>PHP Game Engine Manual</title>
+  <link rel="stylesheet" href="manual.css">
+  <script src="manual.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#manual">Skip to the manual</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true">PHP</span> PHP Game Engine</a>
+      <button class="search-button" type="button" id="open-search" hidden>Search manual <kbd>Ctrl / ⌘ K</kbd></button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <details class="contents" id="contents" open>
+      <summary>Contents</summary>
+      <nav aria-label="Manual sections">
+        <div class="nav-group">
+          <p>Getting started</p>
+          <a href="#quick-start">Quick start</a>
+          <a href="#editor">Editor and controls</a>
+          <a href="#scenes">Scenes and nodes</a>
+        </div>
+        <div class="nav-group">
+          <p>Building a game</p>
+          <a href="#assets">Import assets</a>
+          <a href="#rendering">3D rendering</a>
+          <a href="#physics">Physics and triggers</a>
+          <a href="#animation">Animation and rigs</a>
+          <a href="#scripting">PHP scripting</a>
+          <a href="#input">Input and controllers</a>
+          <a href="#audio">Audio</a>
+          <a href="#game-ui">Game UI</a>
+        </div>
+        <div class="nav-group">
+          <p>Testing and shipping</p>
+          <a href="#debugging">Debugging and profiling</a>
+          <a href="#export">Export builds</a>
+          <a href="#features">Feature reference</a>
+        </div>
+      </nav>
+    </details>
+
+    <main id="manual" tabindex="-1">
+      <div class="hero" id="top">
+        <div>
+          <h1>PHP Game Engine Manual</h1>
+          <p>Build 3D scenes, write gameplay in PHP, and export standalone games.</p>
+          <div class="hero-links">
+            <a class="primary-link" href="#quick-start">Create your first scene</a>
+            <a href="#features">Explore engine features</a>
+          </div>
+        </div>
+      </div>
+
+      <section id="quick-start">
+        <h2>Quick start</h2>
+        <p>Run the editor from the engine root with PHP 8.1 or later, Composer, and the PHP-GLFW extension. The renderer uses OpenGL 4.1. <a href="https://phpgl.net">PHP-GLFW installation guide</a></p>
+        <pre tabindex="0"><code>php --ri glfw
+composer install
+php main.php</code></pre>
+        <p><code>php --ri glfw</code> should show the extension details. If PHP reports that <code>glfw</code> is missing, activate the extension in the CLI PHP installation that runs the engine.</p>
+        <h3 id="using-examples">Run the code examples</h3>
+        <p>Open an expandable example under the feature you want to try. Each example names the files or nodes it needs. Run shell commands from the engine root. Follow the example's filename when it supplies a complete PHP file.</p>
+        <p>For a gameplay fragment, put the <code>use</code> statements at the top of <code>game.php</code> and the executable lines inside its callback. Put code that creates nodes or connects signals in the one-time setup. Put input checks in the per-frame part. You can use this template in a test game.</p>
+        <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Input;
+use GameEngine\Project\ProjectRuntime;
+
+return static function (ProjectRuntime $game, Input $input, float $delta): void {
+    static $initialized = false;
+    $scene = $game-&gt;scene();
+
+    if (!$initialized) {
+        $initialized = true;
+        // Put setup statements here.
+    }
+
+    // Put per-frame statements here.
+};</code></pre>
+        <p>Import each class once when combining examples. Look up added nodes by name when another frame needs to use them. To keep the starter first-person controls, add snippets inside the existing callback alongside the controller update.</p>
+        <h3 id="first-scene">Build and test a scene</h3>
+        <ol class="steps">
+          <li>Choose <strong>Project → New Project</strong>, enter a folder path for your game, and click <strong>Create</strong> to save the current scenes there.</li>
+          <li>Use <strong>+ Add → Static Floor</strong>, then add a <strong>RigidBody3D</strong>. Move it above the floor with the Move gizmo.</li>
+          <li>Press <kbd>F5</kbd> to play the selected scene and watch the body fall. Press <kbd>F8</kbd> or <kbd>Esc</kbd> to return to the editor.</li>
+          <li>Use <strong>Project → Save Project</strong> or <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>S</kbd> to keep the scene.</li>
+        </ol>
+        <details class="example">
+          <summary>PHP example · Create an editable project</summary>
+          <p>Save as <code>create-demo.php</code> in the engine root and run <code>php create-demo.php</code>. Open the generated <strong>Manual Demo</strong> folder in the editor.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Project\Project;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+use GL\Math\Vec3;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$scene = new Scene();
+$scene-&gt;showGrid = true;
+$crate = new MeshInstance3D(Mesh::cube(), 'Crate');
+$crate-&gt;position = new Vec3(0, 1, 0);
+$scene-&gt;add($crate);
+
+Project::create(__DIR__ . '/Manual Demo', [
+    ['name' =&gt; 'Demo', 'scene' =&gt; $scene],
+], 0);</code></pre>
+        </details>
+        <h3 id="project-files">Open, save, and run a project</h3>
+        <p>Use <strong>Project → Open Project</strong> and select the game's <code>project.json</code>. On macOS the editor opens the native file picker when available. The path dialog accepts the game folder or its manifest.</p>
+        <p><code>project.json</code> stores the scenes, linked resources, input bindings, audio buses, and export settings. <code>game.php</code> provides the game-wide frame callback.</p>
+        <pre tabindex="0"><code>php main.php --new "../My Game"
+php main.php "../My Game"
+php runtime.php "../My Game"</code></pre>
+        <div class="note">
+          <p><strong>Choose the launch scene.</strong> <strong>Play</strong> and <kbd>F5</kbd> start from the scene selected in the editor, including unsaved edits. <strong>Project → Set Start Scene</strong> sets the scene that opens in the saved standalone game. Save the project after choosing it.</p>
+        </div>
+        <details class="example">
+          <summary>PHP example · Set a saved project&#x27;s start scene</summary>
+          <p>Save as <code>set-start.php</code> in the engine root. Run <code>php set-start.php "../My Game" "Level"</code> for a game you want to edit. The scene name must already exist. The script keeps the project's input map and audio buses.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Project\Project;
+
+require __DIR__ . '/vendor/autoload.php';
+
+if ($argc !== 3) {
+    fwrite(STDERR, "Usage: php set-start.php &lt;game folder&gt; &lt;scene name&gt;\n");
+    exit(2);
+}
+$project = Project::open($argv[1]);
+['scenes' =&gt; $scenes] = $project-&gt;read();
+$index = array_search($argv[2], array_column($scenes, 'name'), true);
+if ($index === false) {
+    throw new RuntimeException('Unknown scene: ' . $argv[2]);
+}
+$project-&gt;save($scenes, $index, $project-&gt;audioBuses(), $project-&gt;inputMap());</code></pre>
+        </details>
+      </section>
+
+      <section id="editor">
+        <h2>Editor and controls</h2>
+        <figure class="editor-map">
+          <div class="map-toolbar"><strong>Toolbar</strong><span>+ Add · Project · View Cam · Play</span></div>
+          <a href="#scenes"><strong>Scene Tree</strong><span>Scenes, nodes, and files</span></a>
+          <div class="map-view"><strong>Viewport</strong><span>Pick nodes and drag gizmos</span></div>
+          <a href="#rendering"><strong>Inspector</strong><span>Node properties and lighting</span></a>
+          <figcaption>Editor panels and their controls</figcaption>
+        </figure>
+        <p>The editor opens maximized with a perspective grid. The red and blue lines mark X and Z. Scroll in the sidebar to reach additional properties, or click <strong>X</strong> in a sidebar header to collapse it.</p>
+        <h3 id="viewport-camera">Navigate the viewport</h3>
+        <p>Use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> to fly, left-drag to look around, and scroll to zoom. <strong>4 Views</strong> shows Perspective, Top, Front, and Right. In an orthographic pane, left-drag empty space to pan and scroll to zoom. Click a pane to focus it before editing.</p>
+        <p>Add a <strong>Camera</strong> from <strong>+ Add</strong>. Select it and choose <strong>View Cam</strong> for a preview in the Perspective pane. Use <strong>Exit View</strong> to return to the editor camera. To choose the camera for Play, select it and use <strong>Project → Set Game Camera</strong>. The runtime can also use the first camera in the scene or fall back to the scene's default view.</p>
+        <details class="example">
+          <summary>PHP example · Set up a wide camera and a close camera</summary>
+          <p>Run this once in the active scene. To switch angles later, use <code>$scene-&gt;setActiveCamera($close)</code> from your gameplay callback.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Camera;
+use GL\Math\Vec3;
+
+$scene = $game-&gt;scene();
+$wide = new Camera('Wide', fieldOfView: 60);
+$wide-&gt;position = new Vec3(7, 5, 8);
+$wide-&gt;aimAt(new Vec3(0, 1, 0));
+
+$close = new Camera('Close', fieldOfView: 40);
+$close-&gt;position = new Vec3(2, 2, 4);
+$close-&gt;aimAt(new Vec3(0, 1, 0));
+
+$scene-&gt;add($wide);
+$scene-&gt;add($close);
+$scene-&gt;setActiveCamera($wide);</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Render a custom split view</summary>
+          <p>Save as <code>split-preview.php</code> in the engine root. This example uses the engine's viewport classes to render a perspective view beside a top view. They use logical window coordinates and convert them to framebuffer pixels.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Engine;
+use GameEngine\Input;
+use GameEngine\Rendering\ViewportBounds;
+use GameEngine\Rendering\ViewportKind;
+use GameEngine\Rendering\ViewportProjection;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+use GL\Math\Vec3;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$scene = new Scene();
+$scene-&gt;showGrid = true;
+$scene-&gt;add(new MeshInstance3D(Mesh::cube(), 'Crate'));
+$size = [1000, 600, 1000, 600];
+
+(new Engine())-&gt;run(
+    $scene,
+    static function (Input $input, float $delta) use (&amp;$size): void {
+        $size = $input-&gt;viewportSize();
+    },
+    title: 'Split Preview',
+    width: 1000,
+    height: 600,
+    viewports: static function () use ($scene, &amp;$size): array {
+        [$width, $height] = $size;
+        $middle = max(1, intdiv($width, 2));
+        $left = new ViewportBounds(0, 0, $middle, $height, $size);
+        $right = new ViewportBounds($middle, 0, max(1, $width - $middle), $height, $size);
+
+        return [
+            ViewportProjection::perspective($scene, $left),
+            ViewportProjection::orthographic(ViewportKind::Top, $right, new Vec3(0, 0, 0), 5.0),
+        ];
+    },
+);</code></pre>
+        </details>
+        <h3 id="transforms">Select, transform, and snap</h3>
+        <p>Click an object in the viewport or a row in the Scene Tree. The Inspector edits local transforms, and the readout at the lower right updates as you drag to show world position, local rotation in degrees, and local scale. Click empty space to deselect.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Tool</th><th scope="col">How to use it</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Move <kbd>1</kbd></th><td>Drag an arrow for movement along a world axis.</td></tr>
+              <tr><th scope="row">Rotate <kbd>E</kbd></th><td>Drag a ring to rotate around a world axis.</td></tr>
+              <tr><th scope="row">Scale <kbd>R</kbd></th><td>Drag a square for local-axis scaling or the center square for proportional scaling.</td></tr>
+              <tr><th scope="row">Grid Snap</th><td>Choose 0.25, 0.5, 1, or 2 world units from the number by the toggle.</td></tr>
+              <tr><th scope="row">Object Snap</th><td>Drag a Move handle to align nearby bounding faces. Face alignment takes priority when both snap modes are on.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Snap modes also apply to model drops. Press <kbd>Enter</kbd> to apply an Inspector field or <kbd>Esc</kbd> to cancel it.</p>
+        <details class="example">
+          <summary>PHP example · Move, rotate, scale, and snap a cube</summary>
+          <p>Use a mesh named <strong>Crate</strong> and a second mesh named <strong>Platform</strong>. This snaps X and Z to half units and places the crate on the platform's upper face.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Bounds3D;
+use GameEngine\Scene\MeshInstance3D;
+use GL\Math\Vec3;
+
+$scene = $game-&gt;scene();
+$crate = $scene-&gt;findEntity('Crate');
+$platform = $scene-&gt;findEntity('Platform');
+if ($crate instanceof MeshInstance3D &amp;&amp; $platform instanceof MeshInstance3D) {
+    $step = 0.5;
+    $snap = static fn (float $value): float =&gt; round($value / $step) * $step;
+    $crate-&gt;rotation = new Vec3(0, deg2rad(45), 0);
+    $crate-&gt;scale = new Vec3(0.75, 0.75, 0.75);
+
+    $position = $platform-&gt;worldPosition();
+    $crate-&gt;setWorldPosition(new Vec3($snap($position-&gt;x), $position-&gt;y, $snap($position-&gt;z)));
+    $base = Bounds3D::forNode($crate)-&gt;minimum-&gt;y;
+    $top = Bounds3D::forNode($platform)-&gt;maximum-&gt;y;
+    $crate-&gt;setWorldPosition($crate-&gt;worldPosition() + new Vec3(0, $top - $base, 0));
+}</code></pre>
+        </details>
+        <h3 id="editor-shortcuts">Common shortcuts</h3>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Shortcut</th><th scope="col">Action</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><kbd>Delete</kbd></th><td>Delete the selected node and its children. Backspace also works on macOS.</td></tr>
+              <tr><th scope="row"><kbd>Cmd</kbd>+<kbd>Z</kbd> / <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></th><td>Undo or redo scene edits. Use the Super key on other keyboards. One gizmo drag or import counts as one edit.</td></tr>
+              <tr><th scope="row"><kbd>F5</kbd> / <kbd>F8</kbd></th><td>Play the selected scene or return to editing. Play uses a separate copy of the scene.</td></tr>
+              <tr><th scope="row"><kbd>F11</kbd></th><td>Maximize or restore the editor window. Control+Cmd+F also works on macOS.</td></tr>
+              <tr><th scope="row"><kbd>Esc</kbd></th><td>Cancel an active edit, stop Play, or request exit from the scene editor.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Use <strong>Exit</strong> or the window close button to quit. The editor offers <strong>Save</strong>, <strong>Don't Save</strong>, and <strong>Cancel</strong> for unsaved changes.</p>
+        <details class="example">
+          <summary>PHP example · Open your own maximized development window</summary>
+          <p>Save as <code>preview.php</code> in the engine root and run it with PHP. <kbd>F11</kbd> restores or maximizes the window and <kbd>Esc</kbd> closes the preview. Use the editor to test its saved-scene workflow and undo history.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Engine;
+use GameEngine\Input;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$scene = new Scene();
+$scene-&gt;showGrid = true;
+$scene-&gt;add(new MeshInstance3D(Mesh::cube(), 'Crate'));
+
+(new Engine())-&gt;run(
+    $scene,
+    static function (Input $input, float $delta): void {},
+    title: 'Scene Preview',
+    startMaximized: true,
+);</code></pre>
+        </details>
+      </section>
+
+      <section id="scenes">
+        <h2>Scenes and nodes</h2>
+        <p>Use <strong>+ New</strong> in <strong>Scenes</strong> to create an empty scene. Select a scene by name to edit it. Each scene has its own hierarchy, camera choice, lighting, and gravity.</p>
+        <h3 id="scene-tree">Organize the Scene Tree</h3>
+        <p>Use <strong>+ Add → Node3D</strong> to create an empty parent. Drop a node on the center of a row to make it a child, or drag to a row's top or bottom edge to reorder it alongside that row. Drop on the scene root to make it top-level. You can also use <strong>Parent</strong> in the Inspector.</p>
+        <p>The arrow beside a parent expands or collapses its branch. Moving a branch preserves its local transforms. A child's world transform follows its parent. Undo restores deleted branches and their relationships.</p>
+        <details class="example">
+          <summary>PHP example · Create, reorder, and remove children</summary>
+          <p>Run once with <code>$scene = $game-&gt;scene()</code>. Both markers are added under a common parent before reordering.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Node3D;
+use GL\Math\Vec3;
+
+$root = new Node3D('Spawn Points');
+$first = new Node3D('First');
+$second = new Node3D('Second');
+$second-&gt;position = new Vec3(2, 0, 0);
+
+$scene-&gt;add($root);
+$scene-&gt;add($first);
+$scene-&gt;add($second);
+$scene-&gt;reparent($first, $root);
+$scene-&gt;reparent($second, $root);
+$scene-&gt;moveBefore($second, $root, $first);
+$scene-&gt;remove($first);</code></pre>
+        </details>
+        <h3 id="reusable-scenes">Instances and inheritance</h3>
+        <ul>
+          <li><strong>Project → Instance Scene.</strong> Select a source scene to insert a reusable branch. Place each instance using its root transform.</li>
+          <li><strong>Project → Inherit Scene.</strong> Create a variant with the source hierarchy plus its own local nodes and lighting.</li>
+          <li>Select a linked child and choose <strong>Edit Source Scene</strong> to change the shared source.</li>
+        </ul>
+        <p>Instances have their own transforms and script state. They share mesh and material resources. Source changes propagate when the linked scenes reopen or run. Spawn a stored scene in PHP with <code>$game-&gt;instantiateScene('Prop', 'Crate 1')</code>, or pass a third argument for the parent. Use a path such as <code>$scene-&gt;findNode('/Crate 1/Collider')</code> to find a node within it.</p>
+        <details class="example">
+          <summary>PHP example · Save a source scene, an instance, and an inherited scene</summary>
+          <p>Save as <code>create-workshop.php</code> in the engine root and run it once. <strong>Entrance</strong> launches with an instance of <strong>Workshop</strong>. <strong>Night Workshop</strong> inherits its nodes and uses different lighting.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Project\Project;
+use GameEngine\Scene\GlobalLighting;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+use GameEngine\Scene\SceneInstance3D;
+use GL\Math\Vec3;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$source = new Scene();
+$source-&gt;add(new MeshInstance3D(Mesh::cube(), 'Work Table'));
+
+$entrance = new Scene();
+$instance = new SceneInstance3D('Workshop', 'Workshop 1');
+$instance-&gt;position = new Vec3(3, 0, 0);
+$entrance-&gt;add($instance);
+
+$variant = new Scene();
+$variant-&gt;baseScene = 'Workshop';
+$variant-&gt;lighting = new GlobalLighting();
+$variant-&gt;lighting-&gt;sunIntensity = 0.1;
+
+Project::create(__DIR__ . '/Workshop Demo', [
+    ['name' =&gt; 'Entrance', 'scene' =&gt; $entrance],
+    ['name' =&gt; 'Workshop', 'scene' =&gt; $source],
+    ['name' =&gt; 'Night Workshop', 'scene' =&gt; $variant],
+], 0);</code></pre>
+        </details>
+        <h3 id="groups-signals">Groups and signals</h3>
+        <p>Set membership under <strong>Groups</strong> in the Inspector. From PHP, call <code>$scene-&gt;nodesInGroup('switches')</code> to find members. Subscribe with <code>connect()</code>, remove a subscription with <code>disconnect()</code>, and notify one node or a group using <code>emitSignal()</code> or <code>emitToGroup()</code>.</p>
+        <pre tabindex="0"><code>$listener = $switch-&gt;connect('activated', static function (bool $active): void {
+    // Respond to the switch here.
+});
+$switch-&gt;emitSignal('activated', true);
+$switch-&gt;disconnect('activated', $listener);</code></pre>
+        <p>Areas, audio players, animation nodes, and overlay controls expose their events through the same signal system. See <a href="#area-triggers">Area3D triggers</a> to wire an event visually.</p>
+        <details class="example">
+          <summary>PHP example · Turn off a group of lights</summary>
+          <p>Set the <strong>Groups</strong> field of your light nodes to include <code>shop-lights</code>. Register listeners once. Later call <code>emitToGroup()</code> with <code>true</code> to restore their energy.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Light3D;
+
+$scene = $game-&gt;scene();
+foreach ($scene-&gt;nodesInGroup('shop-lights') as $light) {
+    if ($light instanceof Light3D) {
+        $initialEnergy = $light-&gt;energy;
+        $light-&gt;connect('power_changed', static function (bool $on) use ($light, $initialEnergy): void {
+            $light-&gt;energy = $on ? $initialEnergy : 0.0;
+        });
+    }
+}
+$scene-&gt;emitToGroup('shop-lights', 'power_changed', false);</code></pre>
+        </details>
+      </section>
+
+      <section id="assets">
+        <h2>Import assets</h2>
+        <p>Open a saved game to use <strong>FileSystem</strong> below the Scene Tree. Drop files or folders from the file manager into this panel to copy them into the highlighted folder. Use <strong>Up</strong> to navigate back or <strong>Refresh</strong> after editing files elsewhere.</p>
+        <p>Choose <strong>+ Add → Import Asset</strong> to browse for a file, or drag a model from <strong>FileSystem</strong> into the viewport to place it on the grid. Save to keep the imported scene nodes and their resource references.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Format</th><th scope="col">Import workflow</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">OBJ and MTL</th><td>Keep the MTL and images at their referenced paths. The importer reads <code>mtllib</code>, assigns materials per <code>usemtl</code> group, and uses authored UVs for <code>map_Kd</code> textures with their scale, offset, and clamping. The model fits two grid units along its longest side. Drop a standalone MTL onto a mesh to assign one of its materials.</td></tr>
+              <tr><th scope="row">glTF and GLB</th><td>Import static triangle meshes, vertex colors, UVs, and basic materials. Keep external glTF buffers alongside the model. Authored dimensions carry through.</td></tr>
+              <tr><th scope="row">COLLADA (.dae)</th><td>Install Assimp on <code>PATH</code>. Import geometry, materials, and supported skeletons and transform clips from a rigged model.</td></tr>
+              <tr><th scope="row">FBX</th><td>Install Assimp on <code>PATH</code> to import static geometry and materials. Keep the model's external textures at their referenced paths.</td></tr>
+              <tr><th scope="row">Blender (.blend)</th><td>Install Blender on <code>PATH</code> or as <code>/Applications/Blender.app</code> on macOS for meshes, armatures, skin weights, and actions. Assimp can import older Blender geometry. A same-name MTL can supply matching material textures.</td></tr>
+              <tr><th scope="row">PNG, JPEG, BMP, GIF, XCF</th><td>Drop an image onto a mesh or use <strong>Load Texture</strong> in its material. GIF uses the first frame. ImageMagick 7 on <code>PATH</code> flattens XCF to PNG.</td></tr>
+              <tr><th scope="row">Audio or PHP</th><td>Drop audio onto a player to assign a stream, or into the viewport to create an audio node. Drop a PHP node script onto a Scene Tree row to attach it.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>On macOS, install the optional converters with <code>brew install assimp imagemagick</code>. Converted or embedded textures go into the game's <strong>Imported Textures</strong> folder. Files inside the game use relative paths. External source assets remain linked by their file paths.</p>
+        <div class="note"><p><strong>Texture looks wrong?</strong> Check that the OBJ has UVs, the MTL refers to the correct images, and all companion files are together. Apply a test texture in <a href="#materials">Materials and shaders</a> to check the model's mapping.</p></div>
+        <details class="example">
+          <summary>File examples · Import an OBJ with its material and UVs</summary>
+          <p>Save as <code>panel.obj</code>. The triangles refer to the material by name. The number after the slash on each vertex refers to its UV.</p>
+          <pre tabindex="0"><code data-language="obj">mtllib panel.mtl
+o TestPanel
+v -1 0 0
+v  1 0 0
+v  1 2 0
+v -1 2 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+usemtl PaintedPanel
+f 1/1 2/2 3/3
+f 1/1 3/3 4/4</code></pre>
+          <p>Save as <code>panel.mtl</code> beside the OBJ. Add your <code>panel.png</code> to the same folder and drop the OBJ into the viewport.</p>
+          <pre tabindex="0"><code data-language="mtl">newmtl PaintedPanel
+Kd 1.0 1.0 1.0
+map_Kd panel.png</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Spawn a model imported through the editor</summary>
+          <p>Import a model into its own scene named <strong>Prop Asset</strong> and save. Run this once in a different scene to place the model with its saved materials and child nodes.</p>
+          <pre tabindex="0"><code data-language="php">use GL\Math\Vec3;
+
+$prop = $game-&gt;instantiateScene('Prop Asset', 'Prop 1');
+$prop-&gt;setWorldPosition(new Vec3(4, 0, -2));</code></pre>
+        </details>
+      </section>
+
+      <section id="rendering">
+        <h2>3D rendering</h2>
+        <h3 id="lighting">Lights, sky, and environment</h3>
+        <p>Use <strong>Lighting</strong> beside the Inspector to set the environment sun's color, intensity, azimuth, elevation, and specular highlights. Adjust ambient intensity, ground color, exposure, shadow strength, and shadow softness. <strong>Reset lighting</strong> restores defaults.</p>
+        <p>Add a <strong>DirectionalLight3D</strong>, <strong>OmniLight3D</strong>, or <strong>SpotLight3D</strong> from the toolbar. Set each light's energy and RGB. For an omni or spot light, set range in world units. Rotate a spot to aim it and use <strong>Spot Angle Deg</strong> for the cone. The renderer shades up to 16 scene lights plus the environment sun. The environment sun provides real-time shadow maps.</p>
+        <p>For an image sky, open <strong>Lighting → Sky → Load HDR or JPEG</strong> and select a 2:1 equirectangular panorama in Radiance HDR or JPEG. You can also drop it on the sky field. Click <strong>Clear</strong> to use the procedural sky. <strong>Sky color</strong> tints the procedural sky and ambient light. HDR loading uses PHP-GLFW's floating-point textures.</p>
+        <p>Use <strong>+ Add → Fog</strong> to enable distance fog. Set density and color in <strong>Lighting</strong>. Set density to zero to clear the fog. Scroll to the environment and post-processing controls for ambient occlusion, indirect bounce, screen-space reflections, bloom, and vignette. Indirect bounce approximates diffuse global illumination using nearby visible surfaces. Metallic materials reflect the sky.</p>
+        <details class="example">
+          <summary>Change the environment from PHP</summary>
+          <p>Use the active scene's <code>lighting</code> object to animate sun or fog values. <code>setSkyBlend($imagePath, $weight)</code> blends a second sky image using a weight from 0 to 1. <code>setLightingVolume($bounds, $brightness)</code> controls lighting intensity inside a world-space box. Set a light's <code>limitToLightingVolume</code> flag to keep its contribution inside that box. Apply the sky blend and lighting volume at runtime.</p>
+        </details>
+        <details class="example">
+          <summary>PHP example · Configure sky, lights, fog, and screen effects</summary>
+          <p>Run once in <code>game.php</code>. Place a 2:1 panorama at <code>assets/sky.hdr</code> inside the game folder. The three light nodes use directional, omni, and spot shading. Sun shadows come from the environment.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\GlobalLighting;
+use GameEngine\Scene\Light3D;
+use GameEngine\Scene\LightKind;
+use GL\Math\Vec3;
+
+$scene = $game-&gt;scene();
+$lighting = $scene-&gt;lighting ??= new GlobalLighting();
+$lighting-&gt;skyImagePath = $game-&gt;projectDirectory() . '/assets/sky.hdr';
+$lighting-&gt;sunIntensity = 1.1;
+$lighting-&gt;elevation = 28;
+$lighting-&gt;shadows = true;
+$lighting-&gt;fogDensity = 0.025;
+$lighting-&gt;fogColor = [0.50, 0.58, 0.70];
+$lighting-&gt;ambientOcclusion = 0.4;
+$lighting-&gt;indirectLight = 0.2;
+$lighting-&gt;screenReflections = 0.28;
+$lighting-&gt;bloom = 0.18;
+$lighting-&gt;vignette = 0.25;
+
+$fill = new Light3D(LightKind::Directional, 'Fill');
+$fill-&gt;energy = 0.25;
+$fill-&gt;rotation = new Vec3(deg2rad(-25), deg2rad(120), 0);
+$scene-&gt;add($fill);
+
+$lantern = new Light3D(LightKind::Omni, 'Lantern');
+$lantern-&gt;position = new Vec3(2, 2, 0);
+$lantern-&gt;range = 6;
+$lantern-&gt;red = 1.0;
+$lantern-&gt;green = 0.65;
+$lantern-&gt;blue = 0.3;
+$scene-&gt;add($lantern);
+
+$spot = new Light3D(LightKind::Spot, 'Spot');
+$spot-&gt;position = new Vec3(0, 3, 1);
+$spot-&gt;rotation = new Vec3(deg2rad(-55), 0, 0);
+$spot-&gt;spotAngle = 25;
+$spot-&gt;range = 8;
+$scene-&gt;add($spot);</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Blend skies and localize a light</summary>
+          <p>Use this with the lighting setup above. Put a second panorama at <code>assets/dusk.hdr</code>. The lantern contributes within the specified volume and the volume receives reduced environment lighting.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Bounds3D;
+use GL\Math\Vec3;
+
+$lighting-&gt;setSkyBlend($game-&gt;projectDirectory() . '/assets/dusk.hdr', 0.65);
+$lighting-&gt;setLightingVolume(
+    new Bounds3D(new Vec3(-3, 0, -3), new Vec3(4, 4, 3)),
+    0.25,
+);
+$lantern-&gt;limitToLightingVolume = true;</code></pre>
+        </details>
+        <h3 id="materials">Materials and shaders</h3>
+        <p>Select a mesh and choose <strong>New Material</strong> or <strong>Edit Material</strong>. Set albedo, roughness, metallic response, and emission. Use <strong>Load Texture</strong> for an image and <strong>Clear Texture</strong> to return to a solid color. UVs come from the model when available, and other meshes use box projection. Use <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>C</kbd> and <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>V</kbd> in the material dialog to reuse a material.</p>
+        <ol class="steps">
+          <li>Open <strong>Visual Shader</strong> and add nodes such as <strong>Color</strong>, <strong>Albedo</strong>, <strong>World Position</strong>, <strong>Time</strong>, <strong>Sine</strong>, <strong>Noise</strong>, <strong>Multiply</strong>, and <strong>Mix</strong>.</li>
+          <li>Click an output port, then an input port to connect them. Click a connected input with no output selected to disconnect it. Press <kbd>Enter</kbd> on a Color node to edit its RGB.</li>
+          <li>Connect the result to the output and apply the graph, then apply the material.</li>
+        </ol>
+        <p>Use <strong>GLSL</strong> for a handwritten surface shader. <strong>Check</strong> compiles the source for diagnostics. The surface returns a color for the lighting pass and receives albedo with any texture and tint already applied.</p>
+        <pre tabindex="0"><code>vec3 surface(vec3 albedo, vec3 world, vec3 normal, float time) {
+    return albedo * (0.7 + 0.3 * sin(world.y * 12.0 + time));
+}</code></pre>
+        <details class="example">
+          <summary>PHP example · Share a textured material with a visual shader graph</summary>
+          <p>Run once. Put <code>metal.png</code> in the game's <code>assets</code> folder. This graph multiplies the textured albedo by a color, then connects the result to Output. Both meshes use the same resources.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Material3D;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\VisualShader;
+use GL\Math\Vec3;
+
+$graph = new VisualShader([
+    ['id' =&gt; 1, 'type' =&gt; 'Albedo', 'x' =&gt; 0, 'y' =&gt; 0, 'inputs' =&gt; []],
+    ['id' =&gt; 2, 'type' =&gt; 'Color', 'x' =&gt; 0, 'y' =&gt; 160, 'inputs' =&gt; [],
+        'color' =&gt; [0.65, 0.85, 1.0]],
+    ['id' =&gt; 3, 'type' =&gt; 'Multiply', 'x' =&gt; 210, 'y' =&gt; 0, 'inputs' =&gt; [1, 2]],
+    ['id' =&gt; 4, 'type' =&gt; 'Output', 'x' =&gt; 420, 'y' =&gt; 0, 'inputs' =&gt; [3]],
+]);
+$material = new Material3D(
+    roughness: 0.35,
+    metallic: 0.65,
+    visualShader: $graph,
+    albedoTexturePath: $game-&gt;projectDirectory() . '/assets/metal.png',
+);
+$cube = Mesh::cube([1, 1, 1]);
+foreach ([-2, 2] as $x) {
+    $panel = new MeshInstance3D($cube, 'Panel ' . $x);
+    $panel-&gt;position = new Vec3($x, 1, 0);
+    $panel-&gt;material = $material;
+    $game-&gt;scene()-&gt;add($panel);
+}</code></pre>
+        </details>
+        <h3 id="camera-effects">Camera effects</h3>
+        <p>Select a camera and choose <strong>View Effect</strong> in the Inspector. Preview <strong>Normal</strong>, <strong>Black and White</strong>, <strong>Sepia</strong>, <strong>Static</strong>, <strong>Swirl</strong>, or <strong>PSX</strong> with <strong>View Cam</strong>. PSX samples at up to 240 lines with 5-bit color and ordered dithering.</p>
+        <p>Set the effect in PHP using a <code>GameEngine\Scene\CameraEffect</code> value, such as <code>$camera-&gt;viewEffect = CameraEffect::Sepia</code>. The game draws UI over the camera effect.</p>
+        <details class="example">
+          <summary>PHP example · Cycle camera presets</summary>
+          <p>Add a game camera. Put these statements in your frame callback after the import line. Press <kbd>V</kbd> to cycle through the six presets.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\CameraEffect;
+
+$camera = $game-&gt;scene()-&gt;activeCamera();
+if ($camera !== null &amp;&amp; $input-&gt;wasPressed(GLFW_KEY_V)) {
+    $effects = CameraEffect::cases();
+    $current = array_search($camera-&gt;viewEffect, $effects, true);
+    $camera-&gt;viewEffect = $effects[($current + 1) % count($effects)];
+}</code></pre>
+        </details>
+        <h3 id="terrain-particles">Meshes, terrain, particles, and visibility</h3>
+        <ul>
+          <li><strong>Procedural geometry.</strong> Use <code>Mesh::cube()</code>, <code>Mesh::plane($tiles)</code>, or a triangle buffer in <code>x, y, z, r, g, b</code> order. Color channels range from 0 to 1.</li>
+          <li><strong>Terrain.</strong> Choose <strong>+ Add → Terrain</strong> for a heightfield or call <code>Mesh::heightField($rows, $spacing)</code>. Each row holds heights along X. The terrain node supplies visual geometry. To collide with its surface, use <strong>Add Collision → Match Mesh</strong>.</li>
+          <li><strong>GPU particles.</strong> Choose <strong>+ Add → GPU Particles</strong>. Set amount, lifetime, speed, and point size in the Inspector.</li>
+          <li><strong>Visibility and level of detail (LOD).</strong> Set <strong>Range Start</strong> and <strong>Range End</strong> on meshes. An end distance of 0 keeps the range open. Use <code>$meshNode-&gt;addLod(18.0, $lowDetailMesh)</code> to swap to a simpler mesh by distance. Each viewport culls meshes outside its camera frustum.</li>
+        </ul>
+        <details class="example">
+          <summary>PHP example · Generate a hill with LOD and a particle emitter</summary>
+          <p>Run once. The high-detail grid and its simpler version cover the same footprint. The grid changes at 18 units, then leaves the render range at 60 units.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\GPUParticles3D;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GL\Math\Vec3;
+
+$detailed = Mesh::heightField([
+    [0, 0, 0, 0, 0],
+    [0, 0.4, 0.7, 0.4, 0],
+    [0, 0.7, 1.0, 0.7, 0],
+    [0, 0.4, 0.7, 0.4, 0],
+    [0, 0, 0, 0, 0],
+]);
+$simplified = Mesh::heightField([[0, 0, 0], [0, 1, 0], [0, 0, 0]], spacing: 2);
+$hill = new MeshInstance3D($detailed, 'Hill');
+$hill-&gt;addLod(18.0, $simplified);
+$hill-&gt;visibilityRangeEnd = 60;
+$game-&gt;scene()-&gt;add($hill);
+
+$sparks = new GPUParticles3D('Sparks');
+$sparks-&gt;position = new Vec3(0, 1, 0);
+$sparks-&gt;amount = 128;
+$sparks-&gt;lifetime = 1.2;
+$sparks-&gt;speed = 1.4;
+$sparks-&gt;pointSize = 4;
+$sparks-&gt;color = [1.0, 0.55, 0.2];
+$game-&gt;scene()-&gt;add($sparks);</code></pre>
+        </details>
+      </section>
+
+      <section id="physics">
+        <h2>Physics and triggers</h2>
+        <h3 id="solid-bodies">Solid bodies and collision</h3>
+        <p>Use <strong>+ Add → Static Floor</strong> for a <code>StaticBody3D</code> you can transform into floors, walls, and platforms. Add a <strong>RigidBody3D</strong> when you want gravity and solid motion. Its Inspector offers <strong>Mass</strong>, <strong>Gravity Scale</strong>, and <strong>Bounce</strong>. Set bounce from 0 to 1 and gravity scale to 0 for a body without gravity.</p>
+        <p>Select a mesh or imported model root and choose <strong>Add Collision</strong>. <strong>Box</strong> wraps each mesh part in a world-aligned box. <strong>Match Mesh</strong> uses static triangles and preserves openings such as doorways. The <strong>Static Collision</strong> children follow the model. Use the same Inspector button to switch shape or delete a child collider to remove it.</p>
+        <p><strong>Project → Scene Gravity</strong> sets world acceleration on X, Y, and Z. Use <strong>Collision Layer</strong> and <strong>Collision Mask</strong> for 32-bit filters. Values <code>1</code> and <code>2</code> select the first and second layers, and <code>3</code> combines them. Solid bodies collide when either body's mask includes the other's layer. Areas report bodies included by the area's own mask.</p>
+        <p>Physics advances at 60 ticks per second after gameplay callbacks. Moving bodies use world-aligned boxes and contact friction. Swept box tests provide continuous collision detection for linear motion. Set <code>linearVelocity</code> on a rigid body with a <code>Vec3</code> in world units per second.</p>
+        <details class="example">
+          <summary>PHP example · Add a mesh collider and launch a rigid body</summary>
+          <p>Use a single mesh node named <strong>Walkway</strong> or change the name to match your imported mesh part. Run once. The collider inherits the mesh node's transform and uses its triangles for collision.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\CollisionShape;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\RigidBody3D;
+use GameEngine\Scene\StaticBody3D;
+use GL\Math\Vec3;
+
+$scene = $game-&gt;scene();
+$walkway = $scene-&gt;findEntity('Walkway');
+if ($walkway instanceof MeshInstance3D) {
+    $collision = new StaticBody3D(
+        name: 'Walkway Collision',
+        collisionMesh: $walkway-&gt;mesh,
+        collisionShape: CollisionShape::Mesh,
+    );
+    $collision-&gt;collisionLayer = 1;
+    $collision-&gt;collisionMask = 2;
+    $scene-&gt;add($collision);
+    $scene-&gt;reparent($collision, $walkway);
+
+    $crate = new RigidBody3D(Mesh::cube(), 'Falling Crate');
+    $crate-&gt;scale = new Vec3(0.25, 0.25, 0.25);
+    $crate-&gt;position = $walkway-&gt;worldPosition() + new Vec3(0, 3, 0);
+    $crate-&gt;collisionLayer = 2;
+    $crate-&gt;collisionMask = 1;
+    $crate-&gt;mass = 2.0;
+    $crate-&gt;gravityScale = 0.75;
+    $crate-&gt;bounce = 0.35;
+    $crate-&gt;linearVelocity = new Vec3(0.2, 0, 0);
+    $scene-&gt;gravity = new Vec3(0, -9.81, 0);
+    $scene-&gt;add($crate);
+}</code></pre>
+        </details>
+        <h3 id="collision-queries">Physics queries</h3>
+        <ul>
+          <li><code>$scene-&gt;physicsQueries()-&gt;raycast($from, $to)</code> returns the first hit along a segment.</li>
+          <li><code>castBox($bounds, $motion)</code> sweeps a <code>Bounds3D</code>. The hit position is the box center at impact.</li>
+          <li><code>overlapBox($bounds)</code> lists colliders overlapping a box.</li>
+        </ul>
+        <p>Queries accept <code>mask</code>, <code>exclude</code>, and <code>includeAreas</code>. Hits provide <code>collider</code>, <code>fraction</code>, <code>position</code>, and <code>normal</code>.</p>
+        <details class="example">
+          <summary>PHP example · Check the ground, sweep a box, and check occupancy</summary>
+          <p>With <code>$scene = $game-&gt;scene()</code>, use a ray for the ground below a point, sweep the box forward to test motion, and check existing overlaps before placing it.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Bounds3D;
+use GL\Math\Vec3;
+
+$queries = $scene-&gt;physicsQueries();
+$ground = $queries-&gt;raycast(new Vec3(0, 3, 0), new Vec3(0, -2, 0), mask: 1);
+
+$box = new Bounds3D(new Vec3(-0.4, 0.5, -0.4), new Vec3(0.4, 1.3, 0.4));
+$blocked = $queries-&gt;castBox($box, new Vec3(0, 0, -3), mask: 1);
+$occupied = $queries-&gt;overlapBox($box, mask: 3);
+if ($ground !== null &amp;&amp; $blocked === null &amp;&amp; $occupied === []) {
+    $scene-&gt;status = 'Clear above ' . $ground-&gt;collider-&gt;name;
+}</code></pre>
+        </details>
+        <h3 id="area-triggers">Area3D triggers</h3>
+        <ol class="steps">
+          <li>Add an <strong>Area3D</strong> and move or scale its green wireframe around the space to detect. Set its collision mask to include the bodies you want.</li>
+          <li>In the Inspector select <strong>Trigger Connections</strong>. Choose <strong>Body Entered</strong> or <strong>Body Exited</strong> and click <strong>+ Connect</strong>.</li>
+          <li>Pick <strong>Show Message</strong>, <strong>Emit Node Signal</strong>, <strong>Play Audio</strong>, <strong>Stop Audio</strong>, or <strong>Play Animation</strong>. Set the target and action settings, then apply and save.</li>
+        </ol>
+        <p>A node signal passes the overlapping body and the source area to the target's listener. Area scripts can also use <code>onBodyEntered()</code>, <code>onBodyExited()</code>, and <code>overlappingBodies()</code>. To detect a first-person player, <a href="#player-body">give the player a physics body</a>.</p>
+        <details class="example">
+          <summary>Show which body entered an area</summary>
+          <p>Attach this callback to an Area3D in its PHP editor.</p>
+          <pre tabindex="0"><code>&lt;?php
+use GameEngine\Project\ProjectRuntime;
+use GameEngine\Scene\Area3D;
+use GameEngine\Scene\PhysicsBody3D;
+
+return static function (Area3D $area, ProjectRuntime $game): void {
+    static $connected = false;
+    if ($connected) {
+        return;
+    }
+
+    $area-&gt;onBodyEntered(static function (PhysicsBody3D $body) use ($game): void {
+        $game-&gt;scene()-&gt;status = $body-&gt;name . ' entered';
+    });
+    $connected = true;
+};</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Configure saved enter and exit actions</summary>
+          <p>Add the area to your scene-building script. Its mask detects bodies on layer 2. These are the same saved actions available in <strong>Trigger Connections</strong>. Use <code>Project::create()</code> with the finished scene to edit them in the Inspector.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Area3D;
+use GameEngine\Scene\AreaTriggerAction;
+use GameEngine\Scene\AreaTriggerConnection;
+use GL\Math\Vec3;
+
+$area = new Area3D(name: 'Entry Zone');
+$area-&gt;position = new Vec3(0, 1, -4);
+$area-&gt;scale = new Vec3(1, 1, 2);
+$area-&gt;collisionMask = 2;
+$area-&gt;setTriggerConnections([
+    new AreaTriggerConnection(Area3D::BODY_ENTERED, AreaTriggerAction::Message,
+        argument: 'Entered the zone'),
+    new AreaTriggerConnection(Area3D::BODY_EXITED, AreaTriggerAction::Message,
+        argument: 'Left the zone'),
+]);
+$scene-&gt;add($area);</code></pre>
+        </details>
+      </section>
+
+      <section id="animation">
+        <h2>Animation and rigs</h2>
+        <p>Use <strong>+ Add → Animated Rig</strong> for a scene branch with a skeleton, keyed bones, a skinned mesh, an AnimationPlayer, and an AnimationTree. Expand a rigged Blender or COLLADA import to find its bones and animation nodes. Clips and their state graphs are saved with the scene.</p>
+        <h3 id="animation-player">AnimationPlayer timeline</h3>
+        <ol class="steps">
+          <li>Select <strong>AnimationPlayer</strong> in the Scene Tree and click <strong>Open Timeline</strong> in the Inspector.</li>
+          <li>Choose a clip or create one with <strong>+ Clip</strong>. Use <strong>Manage</strong> to rename, duplicate, or delete it. <strong>Len</strong>, <strong>Loop</strong>, and <strong>Autoplay</strong> control playback.</li>
+          <li>Use <strong>+ Track</strong> to pick a node or bone and its position, rotation, or scale. Set the playhead and click <strong>+ Key</strong> to capture the preview pose.</li>
+          <li>Drag a key diamond to change timing or select it to edit the time and axis values. <kbd>Delete</kbd> removes a key, and <strong>Target</strong> reassigns the track.</li>
+        </ol>
+        <p>Press <kbd>Space</kbd> or use <strong>Play</strong> to preview. <strong>Frame</strong> centers the preview on the target. Scroll over the ruler to zoom and hold <kbd>Shift</kbd> to pan. <strong>Snap 30</strong> aligns pointer edits to the 30 fps timeline. Apply and save to keep the draft.</p>
+        <details class="example">
+          <summary>PHP example · Author keyframes and play a clip</summary>
+          <p>Run once in a gameplay callback with <code>$scene = $game-&gt;scene()</code>. Track paths are relative to the player's parent. The AnimationTree example below uses these three clips.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Animation\AnimationClip;
+use GameEngine\Animation\AnimationPlayer;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Node3D;
+
+$lift = new Node3D('Lift');
+$platform = new MeshInstance3D(Mesh::cube(), 'Platform');
+$player = new AnimationPlayer();
+foreach ([$lift, $platform, $player] as $node) {
+    $scene-&gt;add($node);
+}
+$scene-&gt;reparent($platform, $lift);
+$scene-&gt;reparent($player, $lift);
+
+$makeTrack = static fn (array $keys): array =&gt; [
+    'node' =&gt; 'Platform',
+    'property' =&gt; 'position',
+    'keys' =&gt; $keys,
+];
+$player-&gt;addClip('Idle', new AnimationClip(1.0, true, [
+    $makeTrack([[0.0, [0, 0, 0]]]),
+]));
+foreach (['Slow Lift' =&gt; 2.0, 'Fast Lift' =&gt; 0.75] as $name =&gt; $duration) {
+    $player-&gt;addClip($name, new AnimationClip($duration, false, [
+        $makeTrack([[0.0, [0, 0, 0]], [$duration, [0, 2, 0]]]),
+    ]));
+}
+$player-&gt;connect('animation_finished', static function (string $name) use ($scene): void {
+    $scene-&gt;status = $name . ' finished';
+});
+$player-&gt;play('Slow Lift');</code></pre>
+        </details>
+        <h3 id="animation-tree">AnimationTree and transition preview</h3>
+        <p>AnimationTree is a state machine for playing and blending AnimationPlayer clips.</p>
+        <ol class="steps">
+          <li>Select <strong>AnimationTree</strong> and choose <strong>Open Animation Graph</strong>. Use its player button to link an AnimationPlayer.</li>
+          <li>Use <strong>+ State</strong> for a clip or <strong>+ Blend</strong> for a 1D blend space. Select a card to assign clips, edit blend points, or choose the initial state.</li>
+          <li>Connect a right port to another state's left port. Select the connection and set crossfade duration and an optional event.</li>
+          <li>Use <strong>Play State</strong> on a card or <strong>Test Fade</strong> on a connection. Right-drag to pan the graph, scroll to zoom, and use <strong>Frame</strong> to fit the view.</li>
+        </ol>
+        <p>Drag the preview slider to pause and scrub. It shows current and total time and frames at 30 fps, starting at frame 0. While paused, <kbd>←</kbd> and <kbd>→</kbd> move one frame at a time. <kbd>Space</kbd> pauses or resumes. A fade test includes the source lead-in and destination clip, with the crossfade marked in orange. Use <strong>Focus</strong> to frame the animated objects, <strong>Preview</strong> to toggle the view, and <strong>Stop</strong> to restore its pose.</p>
+        <p>Preview plays the draft without running game scripts. Toggle <strong>Enabled</strong> and apply to drive playback from the graph in Play mode. In PHP use <code>blendPosition</code>, <code>travel('State')</code>, or <code>trigger('event')</code>. AnimationPlayer emits <code>animation_finished</code> and AnimationTree emits <code>state_changed</code>.</p>
+        <p>Both editors support draft undo and redo with <kbd>Cmd</kbd>/<kbd>Ctrl</kbd>+<kbd>Z</kbd> and the Shift variant. Apply records one scene edit. A renamed clip updates references in graphs authored in the same scene. Reassign a clip's graph states before deleting it.</p>
+        <details class="example">
+          <summary>PHP example · Build a state machine with a blend space</summary>
+          <p>After creating the lift and AnimationPlayer above, run this setup once. The normal tree update now drives the player. A position of <code>0</code> favors <strong>Slow Lift</strong> and <code>1</code> favors <strong>Fast Lift</strong>.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Animation\AnimationTree;
+
+$tree = new AnimationTree();
+$tree-&gt;configure([
+    'player' =&gt; $player-&gt;name,
+    'initial' =&gt; 'Idle',
+    'states' =&gt; [
+        'Idle' =&gt; 'Idle',
+        'Lift' =&gt; [[0.0, 'Slow Lift'], [1.0, 'Fast Lift']],
+    ],
+    'transitions' =&gt; [
+        ['from' =&gt; 'Idle', 'to' =&gt; 'Lift', 'duration' =&gt; 0.2, 'event' =&gt; 'raise'],
+        ['from' =&gt; 'Lift', 'to' =&gt; 'Idle', 'duration' =&gt; 0.25, 'event' =&gt; 'reset'],
+    ],
+    'blendPosition' =&gt; 0.35,
+]);
+$scene-&gt;add($tree);
+$scene-&gt;reparent($tree, $lift);
+$tree-&gt;connect('state_changed', static function (string $from, string $to) use ($scene): void {
+    $scene-&gt;status = $from . ' to ' . $to;
+});</code></pre>
+          <p>Use this part inside the frame callback. Press <kbd>L</kbd> to raise the lift and <kbd>R</kbd> to reset it. If the setup runs in a separate function, find the tree by name or keep its reference for the callback.</p>
+          <pre tabindex="0"><code data-language="php">if ($input-&gt;wasPressed(GLFW_KEY_L)) {
+    $tree-&gt;trigger('raise');
+}
+if ($input-&gt;wasPressed(GLFW_KEY_R)) {
+    $tree-&gt;travel('Idle');
+}</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Sample a clip at a specific frame</summary>
+          <p>Use this on a preview scene when building a tool. With the lift setup above, frame 15 at 30 FPS samples the 0.5-second pose. In the editor use the slider and arrow keys for full graph and transition previews.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Animation\AnimationClip;
+
+$frame = 15;
+$pose = $player-&gt;clip('Slow Lift')-&gt;sample($frame / 30, wrap: false);
+AnimationClip::apply($scene, $player-&gt;parent(), $pose);</code></pre>
+        </details>
+        <h3 id="skeletons">Skeletons and procedural animation</h3>
+        <p>Expand <strong>Skeleton3D</strong> and select a <strong>Bone3D</strong>. Pose it using the Inspector and click <strong>Capture Rest Pose</strong> for its bind transform. Parent an attachment to the bone so it follows the animated pose.</p>
+        <p>Use <code>$target-&gt;retarget($scene, $source, $boneMap)</code> for named-bone 3D rotations. The optional map pairs source names with target names. <code>$skeleton-&gt;addModifier($callback)</code> receives the scene, skeleton, and frame delta after the keyed poses. For custom skinning in PHP, use <code>Skin3D</code> and <code>SkinnedMesh3D</code> with one to four weights per vertex and up to 48 joints per skin.</p>
+        <details class="example">
+          <summary>PHP example · Create a skin, attach a prop, and animate a bone</summary>
+          <p>Run once with <code>$scene = $game-&gt;scene()</code>. This gives each vertex a single full-weight joint. The smaller marker follows the same bone as a child node.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Bone3D;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+use GameEngine\Scene\Skeleton3D;
+use GameEngine\Scene\Skin3D;
+use GameEngine\Scene\SkinnedMesh3D;
+use GL\Math\Vec3;
+
+$rig = new Skeleton3D('Demo Rig');
+$joint = new Bone3D('Pivot');
+$mesh = Mesh::cube();
+$weights = array_fill(0, intdiv(count($mesh-&gt;vertices), Mesh::COMPONENTS_PER_VERTEX), [[0, 1.0]]);
+$skin = new Skin3D($mesh, ['Pivot'], $weights);
+$arm = new SkinnedMesh3D($skin, '..', 'Skinned Cube');
+
+$marker = new MeshInstance3D(Mesh::cube([1.0, 0.5, 0.15]), 'Tip Marker');
+$marker-&gt;position = new Vec3(0, 2, 0);
+$marker-&gt;scale = new Vec3(0.2, 0.2, 0.2);
+foreach ([$rig, $joint, $arm, $marker] as $node) {
+    $scene-&gt;add($node);
+}
+$scene-&gt;reparent($joint, $rig);
+$scene-&gt;reparent($arm, $rig);
+$scene-&gt;reparent($marker, $joint);
+
+$rig-&gt;addModifier(static function (Scene $scene, Skeleton3D $skeleton, float $delta) use ($joint): void {
+    static $seconds = 0.0;
+    $seconds += $delta;
+    $joint-&gt;rotation = new Vec3(0, 0, sin($seconds * 2.0) * 0.4);
+});</code></pre>
+          <p>For retargeting, add a second Skeleton3D named <strong>Receiver Rig</strong> with a bone named <strong>Receiver Pivot</strong>. Register this modifier after the source setup. The map pairs the animated source bone with its destination.</p>
+          <pre tabindex="0"><code data-language="php">$receiver = $scene-&gt;findEntity('Receiver Rig');
+if ($receiver instanceof Skeleton3D) {
+    $receiver-&gt;addModifier(static function (Scene $scene, Skeleton3D $target) use ($rig): void {
+        $target-&gt;retarget($scene, $rig, ['Pivot' =&gt; 'Receiver Pivot']);
+    });
+}</code></pre>
+        </details>
+        <h3 id="tweens">Tween a value</h3>
+        <p><code>$game-&gt;tween()</code> drives a number or <code>Vec3</code> over time with easing and an optional completion callback. Tweens run after animation and end on a scene switch. Call <code>cancel()</code> on the returned tween to stop it early.</p>
+        <pre tabindex="0"><code>use GameEngine\Animation\TweenEase;
+use GL\Math\Vec3;
+
+$destination = $node-&gt;position + new Vec3(0, 2, 0);
+$game-&gt;tween($node-&gt;position, $destination, 0.5, static function (Vec3 $value) use ($node): void {
+    $node-&gt;position = $value;
+}, TweenEase::EaseInOut);</code></pre>
+      </section>
+
+      <section id="scripting">
+        <h2>PHP scripting</h2>
+        <h3 id="node-scripts">Attach a node script</h3>
+        <ol class="steps">
+          <li>Select a node and click <strong>New PHP Script</strong> in the Inspector.</li>
+          <li>Use the callback template or paste a script. The editor supports syntax highlighting, line numbers, clipboard shortcuts, undo, and <strong>Check</strong> for PHP syntax.</li>
+          <li>Click <strong>Apply</strong>, save the game, and press <kbd>F5</kbd>. Use <strong>Edit PHP Script</strong> to reopen it or <strong>Clear</strong> to detach it.</li>
+        </ol>
+        <p>This callback rotates the selected node every frame. PHP rotations are in radians, and the frame delta is in seconds.</p>
+        <pre tabindex="0"><code>&lt;?php
+use GameEngine\Input;
+use GameEngine\Project\ProjectRuntime;
+use GameEngine\Scene\Entity;
+
+return static function (Entity $node, ProjectRuntime $game, Input $input, float $deltaTime): void {
+    $node-&gt;rotation-&gt;y = $node-&gt;rotation-&gt;y + $deltaTime;
+};</code></pre>
+        <p>New attachments are stored in the game manifest when you save. For file-backed scripts, the code editor applies changes to the linked PHP file. Resolve resources with <code>$game-&gt;projectDirectory()</code>, and use <code>require_once</code> for shared definitions.</p>
+        <h3 id="game-runtime">Game-wide updates and scene changes</h3>
+        <p>Open <strong>Project → Edit game.php</strong> for the shared callback. It receives <code>ProjectRuntime</code>, <code>Input</code>, and frame delta. It runs before the active scene's node scripts, animation, tweens, and physics. Each node gets its own callback on its first active frame.</p>
+        <p>Use <code>$game-&gt;scene()</code> to access the running scene and <code>findEntity('Node Name')</code> to find a named object. <code>$game-&gt;switchScene('Level 2')</code> starts a named scene. For a transition, animate an overlay with a tween, switch scenes in the completion callback, then start the reveal animation in the destination.</p>
+        <p><code>$game-&gt;editorStartScene()</code> returns the selected scene name when launched from the editor and <code>null</code> from the standalone runtime. Startup code can use that value before choosing a title scene. Composer includes compatibility aliases for the original engine namespace.</p>
+        <details class="example">
+          <summary>Start a scene entirely in PHP</summary>
+          <p>Save this PHP file beside <code>main.php</code> and run it with PHP from the engine root.</p>
+          <pre tabindex="0"><code>&lt;?php
+use GameEngine\Engine;
+use GameEngine\Input;
+use GameEngine\Scene\Mesh;
+use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\Scene;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$scene = new Scene();
+$scene-&gt;showGrid = true;
+$cube = new MeshInstance3D(Mesh::cube(), 'Cube');
+$scene-&gt;add($cube);
+
+(new Engine())-&gt;run($scene, static function (Input $input, float $deltaTime) use ($cube): void {
+    $cube-&gt;rotation-&gt;y = $cube-&gt;rotation-&gt;y + $deltaTime;
+}, 'My Game');</code></pre>
+          <p>Use <code>Scene::reparent()</code> after adding both nodes. Use <code>worldPosition()</code> or <code>setWorldPosition()</code> for world coordinates. The default view uses <code>cameraPosition</code> and <code>cameraTarget</code>. Set a camera node with <code>setActiveCamera()</code>.</p>
+        </details>
+        <details class="example">
+          <summary>PHP example · Honor the editor launch scene and change scenes on input</summary>
+          <p>Use this as <code>game.php</code> in a game with <strong>Title</strong> and <strong>Level</strong> scenes. Standalone launches go to Title. Editor Play starts where you chose. Press <kbd>Enter</kbd> to go to Level.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Input;
+use GameEngine\Project\ProjectRuntime;
+
+return static function (ProjectRuntime $game, Input $input, float $delta): void {
+    static $started = false;
+    if (!$started) {
+        $started = true;
+        if ($game-&gt;editorStartScene() === null) {
+            $game-&gt;switchScene('Title');
+        }
+    }
+    if ($input-&gt;wasPressed(GLFW_KEY_ENTER)) {
+        $game-&gt;switchScene('Level');
+    }
+};</code></pre>
+        </details>
+        <details class="example">
+          <summary>PHP example · Fade to black between scenes</summary>
+          <p>Use this as <code>game.php</code> in a game with a scene named <strong>Level</strong>. Press <kbd>N</kbd> to fade out, switch scenes, and fade back in. The custom control draws in screen space and stays visible across the switch. Add your movement update to the callback if your game uses one.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Input;
+use GameEngine\Project\ProjectRuntime;
+use GameEngine\UI\Control;
+use GameEngine\UI\Layout;
+use GameEngine\UI\Theme;
+use GL\VectorGraphics\VGContext;
+
+return static function (ProjectRuntime $game, Input $input, float $delta): void {
+    static $transitioning = false;
+    if ($transitioning || !$input-&gt;wasPressed(GLFW_KEY_N)) {
+        return;
+    }
+
+    $transitioning = true;
+    $ui = $game-&gt;ui();
+    $fade = $ui-&gt;add(new class(new Layout([0, 0, 1, 1], [0, 0, 0, 0])) extends Control {
+        public float $opacity = 0.0;
+
+        public function draw(VGContext $context, array $bounds, Theme $theme, bool $hovered, bool $pressed): void
+        {
+            [$x, $y, $width, $height] = $bounds;
+            $context-&gt;beginPath();
+            $context-&gt;rect($x, $y, $width, $height);
+            $context-&gt;fillColori(0, 0, 0, (int) round(255 * $this-&gt;opacity));
+            $context-&gt;fill();
+        }
+    });
+    $applyOpacity = static function (float $value) use ($fade): void {
+        $fade-&gt;opacity = $value;
+    };
+
+    $game-&gt;tween(0.0, 1.0, 0.35, $applyOpacity,
+        complete: static function () use ($game, $ui, $fade, $applyOpacity, &amp;$transitioning): void {
+            $game-&gt;switchScene('Level');
+            $game-&gt;tween(1.0, 0.0, 0.35, $applyOpacity,
+                complete: static function () use ($ui, $fade, &amp;$transitioning): void {
+                    $ui-&gt;remove($fade);
+                    $transitioning = false;
+                });
+        });
+};</code></pre>
+        </details>
+      </section>
+
+      <section id="input">
+        <h2>Input and controllers</h2>
+        <p>Open <strong>Project → Input Map</strong>. Use <strong>+ Action</strong> for a new action. Add bindings with <strong>Add Key</strong>, <strong>Detect Pad</strong>, or <strong>Choose Pad</strong>. Use <strong>Remove</strong> to remove a binding and <strong>Reset</strong> to restore a built-in action. Apply to test the map, then save the project.</p>
+        <p>Recognized GLFW gamepads share a layout across Xbox, PlayStation, and Nintendo. The bottom face button is A, Cross, or B respectively. The starter controller supports WASD, the arrow keys, the left stick, and the D-pad for movement. Look with the mouse or right stick.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">API</th><th scope="col">Use</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><code>isActionPressed($name)</code></th><td>Check a held action.</td></tr>
+              <tr><th scope="row"><code>isActionJustPressed($name)</code></th><td>React once as an action starts.</td></tr>
+              <tr><th scope="row"><code>isActionJustReleased($name)</code></th><td>React once when an action ends.</td></tr>
+              <tr><th scope="row"><code>getActionStrength($name)</code></th><td>Read an analog strength from 0 to 1.</td></tr>
+              <tr><th scope="row"><code>isDown($key)</code> / <code>wasPressed($key)</code></th><td>Check a held GLFW key or a new press directly.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <details class="example">
+          <summary>PHP example · Bind one action to the keyboard and a gamepad</summary>
+          <p>Use the map in a scene-building script. Pass it to <code>Project::create()</code> when saving a new project. For an existing game, add the same action and bindings in the editor's Input Map.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Gameplay\InputBinding;
+use GameEngine\Gameplay\InputMap;
+use GameEngine\Project\Project;
+use GameEngine\Scene\Scene;
+
+$map = new InputMap();
+$map-&gt;addAction('interact');
+$map-&gt;addBinding('interact', InputBinding::key(GLFW_KEY_E));
+$map-&gt;addBinding('interact', InputBinding::button(GLFW_GAMEPAD_BUTTON_A));
+
+Project::create(__DIR__ . '/Input Demo', [
+    ['name' =&gt; 'Demo', 'scene' =&gt; new Scene()],
+], 0, inputMap: $map);</code></pre>
+          <p>Read the same action each frame for keyboard and gamepad input.</p>
+          <pre tabindex="0"><code data-language="php">if ($input-&gt;isActionJustPressed('interact')) {
+    $game-&gt;scene()-&gt;status = 'Interacted';
+}</code></pre>
+        </details>
+        <h3 id="player-body">First-person controls and collision</h3>
+        <p>The starter first-person controller sweeps a player-sized box and slides along solid walls. <kbd>Tab</kbd> releases the mouse, and clicking the game view or pressing <kbd>Tab</kbd> can capture it again. To use gravity and jumping, enable <code>jumpEnabled</code> in <code>FirstPersonController</code> and bind the <code>jump</code> action.</p>
+        <p>To trigger Areas, parent the game camera to a physics body and make sure the area's mask includes the player's layer. In the starter <code>game.php</code>, initialize the controller with <code>moveParentBody: true</code> so movement updates that body. Use a <code>StaticBody3D</code> for a player body controlled entirely by the script. Configure walking speed in the constructor or pass a mouse sensitivity multiplier as the fourth argument to <code>update()</code>.</p>
+        <pre tabindex="0"><code>use GameEngine\Gameplay\FirstPersonController;
+
+$controller = new FirstPersonController(
+    jumpEnabled: true,
+    moveParentBody: true,
+    speed: 3.0,
+);</code></pre>
+      </section>
+
+      <section id="audio">
+        <h2>Audio</h2>
+        <p>Add an audio player with <strong>+ Add</strong>, select it, and click <strong>Choose Audio File</strong> in the Inspector. New audio nodes start with <strong>Autoplay</strong> enabled. Use <strong>Loop</strong>, <strong>Volume dB</strong>, and <strong>Pitch Scale</strong> to tune playback, then test with <kbd>F5</kbd>.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Node</th><th scope="col">Playback</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">AudioStreamPlayer</th><td>Stereo playback for music, narration, or a UI cue.</td></tr>
+              <tr><th scope="row">AudioStreamPlayer2D</th><td>Pans and attenuates using viewport pixels relative to the center of the game view.</td></tr>
+              <tr><th scope="row">AudioStreamPlayer3D</th><td>Pans relative to the active camera in world units. Set its reference distance with <strong>Unit Size</strong>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Spatial players decode to mono for panning. Use <strong>Max Distance</strong> to fade to silence by that distance, or set it to 0 for an open range.</p>
+        <details class="example">
+          <summary>PHP example · Add stereo, 2D, and 3D audio players</summary>
+          <p>Run once. Add the three example WAVs in the game's <code>assets</code> folder or substitute your own. The radio uses world coordinates. The 2D cue uses viewport pixels. In your frame callback call <code>$cue-&gt;play()</code> for an input event.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Audio\AudioStreamPlayer;
+use GameEngine\Audio\AudioStreamPlayer2D;
+use GameEngine\Audio\AudioStreamPlayer3D;
+use GL\Math\Vec3;
+
+$scene = $game-&gt;scene();
+$music = new AudioStreamPlayer('Music');
+$music-&gt;streamPath = 'assets/music.wav';
+$music-&gt;autoplay = true;
+$music-&gt;loop = true;
+$music-&gt;volumeDb = -10;
+
+$cue = new AudioStreamPlayer2D('2D Cue');
+$cue-&gt;streamPath = 'assets/cue.wav';
+$cue-&gt;position = new Vec3(120, 80, 0);
+$cue-&gt;maxDistance = 1800;
+$cue-&gt;pitchScale = 1.1;
+$cue-&gt;connect('finished', static function () use ($scene): void {
+    $scene-&gt;status = 'Cue finished';
+});
+
+$radio = new AudioStreamPlayer3D('Radio');
+$radio-&gt;streamPath = 'assets/radio.wav';
+$radio-&gt;position = new Vec3(3, 1, -5);
+$radio-&gt;unitSize = 2;
+$radio-&gt;maxDistance = 18;
+$radio-&gt;loop = true;
+$radio-&gt;autoplay = true;
+foreach ([$music, $cue, $radio] as $player) {
+    $scene-&gt;add($player);
+}</code></pre>
+        </details>
+        <h3 id="audio-buses">Buses and playback in PHP</h3>
+        <p>Use <strong>Project → Audio Buses</strong> to create channels and set volume, <strong>Mute</strong>, <strong>Solo</strong>, and <strong>Send</strong>. Apply, then assign the channel in a player's <strong>Bus</strong> field. Master controls overall output and receives players whose buses were removed.</p>
+        <p>Use <code>$player-&gt;play()</code>, <code>$player-&gt;stop()</code>, and <code>$player-&gt;isPlaying()</code>. Connect to <code>finished</code> for natural completion. Set the mix live with <code>$game-&gt;audioBuses()-&gt;setVolumeDb('Music', -6.0)</code>. Autoplay sources restart on scene entry.</p>
+        <p>Playback requires PHP FFI and OpenAL. macOS uses the system decoder for supported WAV, MP3, M4A, AAC, AIFF, CAF, FLAC, and Ogg-family codecs. Other platforms use an installed OpenAL library with 8-bit or 16-bit PCM WAV. Streams are decoded into memory at playback.</p>
+        <details class="example">
+          <summary>PHP example · Route effects and adjust the mix</summary>
+          <p>Use the players above. Run this once during setup. Later call <code>$buses-&gt;mute('Effects')</code> to silence the routed sources or <code>$buses-&gt;mute('Effects', false)</code> to restore them.</p>
+          <pre tabindex="0"><code data-language="php">$buses = $game-&gt;audioBuses();
+foreach (['Music', 'Effects', 'Nearby'] as $name) {
+    if (!$buses-&gt;has($name)) {
+        $buses-&gt;add($name);
+    }
+}
+$buses-&gt;route('Nearby', 'Effects');
+$buses-&gt;setVolumeDb('Music', -4);
+$buses-&gt;setVolumeDb('Effects', -6);
+$music-&gt;bus = 'Music';
+$cue-&gt;bus = 'Effects';
+$radio-&gt;bus = 'Nearby';</code></pre>
+        </details>
+      </section>
+
+      <section id="game-ui">
+        <h2>Game UI</h2>
+        <h3 id="overlay-editor">Build a menu or HUD</h3>
+        <ol class="steps">
+          <li>Add a <strong>CanvasLayer</strong> and choose <strong>Edit 2D Overlay</strong> in the Inspector.</li>
+          <li>Use <strong>+ Add Control</strong> to add a panel, label, button, progress bar, checkbox, or slider. Drag to place it and use the lower-right handle to resize it.</li>
+          <li>Set text, position, size, anchors, and pixel offsets in its properties. Controls lower in the list draw over earlier ones.</li>
+          <li>Enable <strong>Menu Input</strong> for menus. This releases the mouse and blocks gameplay input for the built-in first-person controller. Apply the overlay, then save.</li>
+        </ol>
+        <p>Button actions include <strong>Hide This Layer</strong>, <strong>Quit Game</strong>, and switching to a named scene. Buttons also emit <code>pressed</code> with the control name. Checkboxes and sliders emit <code>changed</code> with the name and value. Use <code>$layer-&gt;visible</code> to show or hide the overlay from a script.</p>
+        <p>For a HUD, leave <strong>Menu Input</strong> off. Give controls names and update them from a CanvasLayer script with <code>$layer-&gt;control('Timer')</code>. A Label has a <code>text</code> property, and a ProgressBar uses a <code>value</code> from 0 to 1.</p>
+        <details class="example">
+          <summary>PHP example · Build a settings menu with six control types</summary>
+          <p>Run once inside a gameplay callback. This centered CanvasLayer captures menu input. The checkbox mutes Master and the slider sets its volume. <strong>Resume</strong> hides the menu.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\CanvasLayer;
+
+$widget = static fn (string $type, string $name, array $offsets): array =&gt; [
+    'type' =&gt; $type,
+    'name' =&gt; $name,
+    'anchors' =&gt; [0.5, 0.5, 0.5, 0.5],
+    'offsets' =&gt; $offsets,
+];
+
+$menu = new CanvasLayer('Settings');
+$menu-&gt;configure([
+    'menuInput' =&gt; true,
+    'widgets' =&gt; [
+        $widget('Panel', 'Background', [-150, -125, 150, 125]),
+        $widget('Label', 'Title', [-128, -110, 128, -82]) + ['text' =&gt; 'Settings'],
+        $widget('Check Box', 'Mute', [-128, -72, 128, -44]) + ['text' =&gt; 'Mute audio'],
+        $widget('Slider', 'Volume', [-128, -35, 128, -7]) + ['value' =&gt; 1.0],
+        $widget('Progress Bar', 'Meter', [-128, 4, 128, 16]) + ['value' =&gt; 1.0],
+        $widget('Button', 'Resume', [-128, 50, 128, 86]) + ['text' =&gt; 'Resume', 'action' =&gt; 'hide'],
+    ],
+]);
+$menu-&gt;connect('changed', static function (string $name, bool|float $value) use ($game, $menu): void {
+    $buses = $game-&gt;audioBuses();
+    if ($name === 'Mute') {
+        $buses-&gt;mute('Master', (bool) $value);
+    } elseif ($name === 'Volume') {
+        $buses-&gt;setVolumeDb('Master', -80 + 80 * (float) $value);
+        $menu-&gt;control('Meter')-&gt;value = (float) $value;
+    }
+});
+$game-&gt;scene()-&gt;add($menu);</code></pre>
+        </details>
+        <h3 id="php-ui">Layout and controls from PHP</h3>
+        <p>Use <code>$game-&gt;ui()</code> to add controls dynamically. Create them once and update properties during gameplay. Set colors and corner radius through <code>theme</code>, or subclass <code>Control</code> for custom drawing and pointer input.</p>
+        <p><code>Layout::at()</code> uses fixed pixel coordinates. Use normalized <code>[left, top, right, bottom]</code> anchors and matching pixel offsets for responsive positions. In this example the button sits near the bottom-right edge.</p>
+        <pre tabindex="0"><code>use GameEngine\UI\Button;
+use GameEngine\UI\Layout;
+
+$game-&gt;ui()-&gt;add(new Button(
+    new Layout([1, 1, 1, 1], [-176, -56, -16, -20]),
+    'Continue',
+    static function () use ($game): void {
+        $game-&gt;switchScene('Next Scene');
+    },
+));</code></pre>
+        <p>Use <code>remove()</code> or <code>clear()</code> to replace PHP-created controls. In a custom controller, use <code>$input-&gt;isUiPointerCaptured()</code> to respect pointer capture and <code>$input-&gt;isGameplayInputBlocked()</code> to respect Menu Input. A visible authored overlay takes the place of the usual FPS readout in Play.</p>
+        <details class="example">
+          <summary>PHP example · Theme and animate a HUD value</summary>
+          <p>Run once in the active scene. This progress bar is anchored to the top left and fills over two seconds. Use <code>$ui-&gt;remove($bar)</code> whenever you need to remove it.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Animation\TweenEase;
+use GameEngine\UI\Layout;
+use GameEngine\UI\ProgressBar;
+
+$ui = $game-&gt;ui();
+$ui-&gt;theme-&gt;accent = [71, 215, 146, 255];
+$ui-&gt;theme-&gt;radius = 6.0;
+$bar = $ui-&gt;add(new ProgressBar(Layout::at(24, 24, 160, 14)));
+$game-&gt;tween(0.0, 1.0, 2.0, static function (float $value) use ($bar): void {
+    $bar-&gt;value = $value;
+}, TweenEase::EaseInOut);</code></pre>
+        </details>
+      </section>
+
+      <section id="debugging">
+        <h2>Debugging and profiling</h2>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Control</th><th scope="col">What it does</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><kbd>F3</kbd></th><td>Toggle the frame profiler in the editor or from the standalone development runtime.</td></tr>
+              <tr><th scope="row"><kbd>F6</kbd></th><td>Pause or resume editor Play, including audio.</td></tr>
+              <tr><th scope="row"><kbd>F7</kbd></th><td>Advance one 60 Hz update while editor Play is paused.</td></tr>
+              <tr><th scope="row"><kbd>F8</kbd></th><td>Stop Play and return to the authored scene.</td></tr>
+              <tr><th scope="row">Check</th><td>Get PHP syntax or GLSL compilation diagnostics in the respective editor before applying changes.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The profiler shows current and average frame time, a graph of the most recent 120 samples, CPU update time, CPU render submission time, draw calls, submitted triangles, scene nodes, and PHP memory.</p>
+        <p>To diagnose a slow scene, replay the same view and watch CPU Update while changing script or physics load. Watch Draws and Triangles while adjusting <a href="#terrain-particles">visibility ranges and LOD</a>. Compare Perspective and 4 Views to see the cost of additional editor viewports.</p>
+        <details class="example">
+          <summary>PHP example · Measure a gameplay operation</summary>
+          <p>Run in a frame callback. Press <kbd>T</kbd> to time an overlap query and print the result to the terminal. Compare the local measurement with the frame's total CPU Update time using <kbd>F3</kbd>.</p>
+          <pre tabindex="0"><code data-language="php">use GameEngine\Scene\Bounds3D;
+use GL\Math\Vec3;
+
+if ($input-&gt;wasPressed(GLFW_KEY_T)) {
+    $bounds = new Bounds3D(new Vec3(-3, 0, -3), new Vec3(3, 2, 3));
+    $started = hrtime(true);
+    $hits = $game-&gt;scene()-&gt;physicsQueries()-&gt;overlapBox($bounds, includeAreas: true);
+    $elapsedMs = (hrtime(true) - $started) / 1_000_000;
+    fwrite(STDERR, sprintf("%d overlaps in %.3f ms\n", count($hits), $elapsedMs));
+}</code></pre>
+        </details>
+        <h3 id="troubleshooting">Troubleshooting</h3>
+        <dl class="troubleshooting">
+          <dt>Play opens a different scene</dt>
+          <dd>Check whether startup code in <code>game.php</code> calls <code>switchScene()</code>. Read <code>editorStartScene()</code> before choosing the title scene.</dd>
+          <dt>The player passes through a model</dt>
+          <dd>Use <a href="#solid-bodies">Add Collision</a> in the mesh Inspector, then check the relevant layers and masks.</dd>
+          <dt>An applied scene change is missing after reopening</dt>
+          <dd>Apply commits a tool's draft to the editor. Choose <strong>Save Project</strong> to write those scene changes to disk.</dd>
+          <dt>An audio player is silent</dt>
+          <dd>Confirm the stream file, Autoplay or <code>play()</code>, the player's distance range, and the channel's mute or solo settings. Check the decoder and native dependencies in <a href="#audio">Audio</a>.</dd>
+          <dt>A file is missing in an exported build</dt>
+          <dd>Check the Inspector reference or add files loaded by dynamic script paths to <a href="#export-assets"><code>export-assets.json</code></a>.</dd>
+        </dl>
+        <details class="example">
+          <summary>Shell example · Check PHP and the GLFW extension</summary>
+          <p>Run these from the engine root. Syntax checking reads the PHP file without running it. The runtime command shows errors that occur while loading or running the saved game.</p>
+          <pre tabindex="0"><code data-language="shell">php --ri glfw
+php -l "../My Game/game.php"
+php runtime.php "../My Game"</code></pre>
+        </details>
+      </section>
+
+      <section id="export">
+        <h2>Export builds</h2>
+        <ol class="steps">
+          <li>Choose <strong>Project → Set Start Scene</strong> for the launch scene. Apply any open script edits.</li>
+          <li>Choose <strong>Project → Export Build</strong>. Set <strong>Platform</strong> and <strong>App Name</strong>, then use <strong>Choose Icon</strong> for artwork or <strong>Use Default</strong> for the platform icon.</li>
+          <li>Provide the target PHP runtime when exporting for Windows or Linux. Click <strong>Export</strong>, then choose the destination.</li>
+          <li>Launch the result on its target platform. Use <strong>Save Project</strong> to keep each platform's settings in the editor.</li>
+        </ol>
+        <p>The editor exports current scene edits. The command-line exporter reads the saved project. Builds open fullscreen on the primary monitor with the FPS counter and F3 profiler disabled.</p>
+        <h3 id="export-assets">Include the assets used by the game</h3>
+        <p>The exporter packages files assigned in the scenes and resolves literal paths in PHP scripts. For paths constructed at runtime, create <code>export-assets.json</code> alongside <code>project.json</code>. List each project-relative file or folder, including companion files needed by any model your code loads at runtime. Use specific file entries to control the build size.</p>
+        <pre tabindex="0"><code>[
+  "assets/audio/door.wav",
+  "assets/models/door.obj",
+  "assets/models/door.mtl",
+  "assets/models/door.png"
+]</code></pre>
+        <p>The build bundles the engine and its PHP dependencies in <code>engine.phar</code> and packages the game separately alongside it. Export minifies PHP where safe. PHPDoc, license notices, and literal text are preserved. Source that uses <code>__LINE__</code> or <code>__halt_compiler()</code> keeps its original bytes.</p>
+        <h3 id="export-macos">macOS</h3>
+        <p>Build on macOS with PHP-GLFW, PHP Phar, and the Xcode Command Line Tools. Choose ICNS, PNG, or JPEG artwork. PNG and JPEG are center-cropped and converted to ICNS.</p>
+        <p>Double-click the finished <code>.app</code> in Finder. <strong>Show Package Contents</strong> reveals <code>Contents/Resources/bin</code> with <code>launch.sh</code>, <code>engine.phar</code>, <code>game.tar.gz</code>, <code>php-runtime.tar.gz</code>, and any custom <code>AppIcon.icns</code>. Move or distribute the whole bundle. The bundled binaries determine the supported CPU architecture and macOS version.</p>
+        <details class="example">
+          <summary>Shell example · Build and open a macOS app</summary>
+          <p>Run from the engine root on macOS. Substitute an unused output path if the app already exists. The CLI uses the saved macOS app name and icon.</p>
+          <pre tabindex="0"><code data-language="shell">php main.php --export "../My Game" "../Builds/My Game.app" macos
+open "../Builds/My Game.app"</code></pre>
+        </details>
+        <h3 id="export-portable">Windows and Linux</h3>
+        <p>Use <strong>Choose PHP Runtime</strong> to select a portable PHP 8.1+ distribution for the target operating system and CPU. The folder needs <code>php.exe</code> on Windows or an executable <code>php</code> on Linux, PHP-GLFW, Phar, zlib, and their native dependencies. Set relative extension paths in the distribution's <code>php.ini</code> if needed. The exporter copies the distribution to <code>bin/runtime</code>. Linux also looks in <code>bin/runtime/lib</code> for native libraries.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">Platform</th><th scope="col">Output and launch</th><th scope="col">Custom icon</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Windows</th><td>Double-click the named <code>.exe</code> next to <code>bin</code>. Building the x86 or x64 launcher requires MinGW-w64.</td><td>ICO, or PNG or JPEG with PHP GD on the build host.</td></tr>
+              <tr><th scope="row">Linux</th><td>Run <code>./Play</code> next to <code>bin</code>. Run <code>./"Install Desktop Entry"</code> to add it to the application menu. Reinstall the entry after moving the build folder.</td><td>PNG, or JPEG with PHP GD on the build host.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Keep the launcher next to <code>bin</code> when distributing a build. If a file transfer drops executable permissions on Linux, restore them from the build folder.</p>
+        <pre tabindex="0"><code>chmod +x Play "Install Desktop Entry" bin/runtime/php</code></pre>
+        <details class="example">
+          <summary>PHP example · Set branding and export for Linux</summary>
+          <p>Save as <code>export-demo.php</code> in the engine root. Replace the icon and runtime paths before running <code>php export-demo.php</code>. To target Windows, change both platform arguments to <code>ExportPlatform::Windows</code>, supply a Windows PHP runtime and ICO icon, and use a Windows build destination.</p>
+          <pre tabindex="0"><code data-language="php">&lt;?php
+use GameEngine\Project\ExportOptions;
+use GameEngine\Project\ExportPlatform;
+use GameEngine\Project\Project;
+use GameEngine\Project\ProjectBuild;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$project = Project::open(__DIR__ . '/../My Game');
+$platform = ExportPlatform::Linux;
+$options = new ExportOptions(
+    name: 'My Game',
+    iconPath: $project-&gt;directory . '/assets/icon.png',
+    runtimePath: '/path/to/linux-php',
+    platform: $platform,
+);
+
+$build = ProjectBuild::export(
+    $project,
+    __DIR__ . '/../Builds/My Game Linux',
+    options: $options,
+    platform: $platform,
+);
+echo $build . PHP_EOL;</code></pre>
+        </details>
+        <h3 id="export-command-line">Export from the command line</h3>
+        <p>Run from the engine root. The last argument for Windows and Linux points to the target PHP runtime folder.</p>
+        <pre tabindex="0"><code>php main.php --export "../My Game" "../Builds/My Game.app" macos
+php main.php --export "../My Game" "../Builds/My Game Windows" windows "/path/to/windows-php"
+php main.php --export "../My Game" "../Builds/My Game Linux" linux "/path/to/linux-php"</code></pre>
+        <p>Launchers prepare a writable game copy in a build-specific folder under macOS Application Support, Windows Local App Data, or the Linux XDG data directory. Subsequent launches of that build reuse the copy. In gameplay code, <code>$game-&gt;projectDirectory()</code> points to the active game folder.</p>
+      </section>
+
+      <section id="features">
+        <h2>Engine feature reference</h2>
+        <p>Each system links to editor instructions and code examples. <a href="#using-examples">How to run the examples</a></p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th scope="col">System</th><th scope="col">Available features</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a href="#editor">Editor</a></th><td>Infinite grid, four views, camera preview, object selection, transform gizmos, snapping, undo and redo, unsaved changes prompt, and current-scene Play.</td></tr>
+              <tr><th scope="row"><a href="#scenes">Scenes and resources</a></th><td>Node hierarchy, drag-to-reparent and reorder, scene instances, inheritance, shared meshes and materials, node groups, signals, and saved project settings.</td></tr>
+              <tr><th scope="row"><a href="#assets">Asset workflow</a></th><td>FileSystem browser and drag and drop, OBJ with MTL materials and UVs, glTF and GLB, FBX meshes, rigged COLLADA and Blender files, image textures, and XCF conversion.</td></tr>
+              <tr><th scope="row"><a href="#rendering">3D rendering</a></th><td>MeshInstance3D, procedural meshes, heightfields, scene lights, sun shadows, HDR skies, fog, screen-space effects, GPU particles, physical material properties, and visual and GLSL material shaders.</td></tr>
+              <tr><th scope="row"><a href="#camera-effects">Cameras and performance</a></th><td>Selectable active camera, six camera view presets, per-view frustum culling, visibility ranges, and mesh LOD through PHP.</td></tr>
+              <tr><th scope="row"><a href="#physics">Physics</a></th><td>Static and rigid bodies, swept box collision, static triangle collision, collision layers and masks, gravity, ray and shape queries, and Area3D signals and connections.</td></tr>
+              <tr><th scope="row"><a href="#animation">Animation</a></th><td>AnimationPlayer clips and timeline, AnimationTree state graph, one-dimensional blend spaces, crossfades, live preview, scrubbing and frame stepping, Skeleton3D, bone attachments, skinning, rotation retargeting, procedural poses, and tweens.</td></tr>
+              <tr><th scope="row"><a href="#scripting">PHP scripting</a></th><td>Built-in editor, attached node scripts, project-wide callback, runtime scene switching, and scene instancing from PHP.</td></tr>
+              <tr><th scope="row"><a href="#input">Input</a></th><td>Keyboard and GLFW gamepad bindings, digital and analog actions, collision-aware first-person movement, and mouse and stick look.</td></tr>
+              <tr><th scope="row"><a href="#audio">Audio</a></th><td>Stereo playback, positional 2D and 3D playback, autoplay, loops, pitch scale, and routed buses with live volume, mute, and solo.</td></tr>
+              <tr><th scope="row"><a href="#game-ui">Game UI</a></th><td>CanvasLayer editor and PHP controls, menus, labels, panels, buttons, checkboxes, sliders, progress bars, responsive anchors, and customizable themes.</td></tr>
+              <tr><th scope="row"><a href="#debugging">Debugging</a> and <a href="#export">export</a></th><td>Frame profiler, pause and single-step, PHP and GLSL checks, and fullscreen macOS, Windows, and Linux packages with custom app names and icons.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 id="feature-limits">Current limits</h3>
+        <p>Use these limits when planning workflows that depend on specific Godot features.</p>
+        <dl class="troubleshooting">
+          <dt>3D rendering and modeling</dt>
+          <dd>Indirect lighting and some reflections use screen-space effects. Reflection probes, baked lightmaps, volumetric fog, decals, normal and displacement maps, occlusion culling, GridMap, CSG tools, and 3D navigation are unavailable.</dd>
+          <dt>Physics</dt>
+          <dd>Rigid bodies use linear box motion. Mesh collision uses static triangles. The engine has no vehicle, soft-body, ragdoll, joint, or physics interpolation system.</dd>
+          <dt>Animation</dt>
+          <dd>Clips live on AnimationPlayer, with transform tracks and runtime signals. Shared animation libraries, 2D skeletons, IK, blend shapes, keyed callback tracks, audio synchronization, and Movie Maker mode are unavailable.</dd>
+          <dt>Audio</dt>
+          <dd>Output is stereo. The built-in mixer has no bus effects, independent pitch shifting, Doppler, surround output, recording, or microphone capture.</dd>
+          <dt>Game UI</dt>
+          <dd>The game UI uses the built-in bitmap font and a small control set. Rich text, text inputs, radio buttons, dropdowns, scroll, tab and split containers, popups, tooltips, trees, item lists, automatic grids, custom fonts and icons, and drag-and-drop data exchange need custom controls. Animate existing controls by scripting tweens.</dd>
+        </dl>
+        <h3 id="engine-source">Engine source layout</h3>
+        <p><code>main.php</code> opens the editor and handles CLI project creation and export. <code>runtime.php</code> opens a saved game in the standalone runtime. <code>src/Engine.php</code> provides the native window and frame loop, and <code>src/Input.php</code> wraps input state.</p>
+        <ul>
+          <li><code>src/Editor</code> contains the editor panels, gizmos, authoring tools, and importers.</li>
+          <li><code>src/Rendering</code> implements drawing, lighting passes, viewports, particles, post-processing, HUD, and profiling.</li>
+          <li><code>src/Scene</code> defines nodes, meshes, materials, cameras, lighting, and scene composition.</li>
+          <li><code>src/Project</code> manages save files, resources, runtime callbacks, and export. <code>src/Gameplay</code> implements input maps and the starter controller.</li>
+          <li><code>src/Physics</code>, <code>src/Animation</code>, <code>src/Audio</code>, and <code>src/UI</code> contain their respective simulation, playback, and control APIs.</li>
+        </ul>
+      </section>
+
+      <footer class="manual-footer">
+        <a href="#top">Back to top ↑</a>
+      </footer>
+    </main>
+  </div>
+
+  <dialog class="search-dialog" id="search-dialog" aria-labelledby="search-heading">
+    <div class="search-heading">
+      <h2 id="search-heading">Search manual</h2>
+      <button type="button" class="close-search" id="close-search">Close</button>
+    </div>
+    <label class="visually-hidden" for="search-query">Search terms</label>
+    <input id="search-query" type="search" placeholder="Search by feature or control" autocomplete="off">
+    <p id="search-status" class="search-status" role="status"></p>
+    <ul class="search-results" id="search-results"></ul>
+  </dialog>
+</body>
+</html>

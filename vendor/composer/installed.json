@@ -1,0 +1,61 @@
+{
+    "packages": [
+        {
+            "name": "phpgl/ide-stubs",
+            "version": "v1.0.4",
+            "version_normalized": "1.0.4.0",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/phpgl/ide-stubs.git",
+                "reference": "f6e9ed2ba92a081578f754932f436f23ce5f6038"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/phpgl/ide-stubs/zipball/f6e9ed2ba92a081578f754932f436f23ce5f6038",
+                "reference": "f6e9ed2ba92a081578f754932f436f23ce5f6038",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=8.0"
+            },
+            "time": "2025-10-27T09:53:56+00:00",
+            "type": "library",
+            "installation-source": "dist",
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT",
+                "Apache-2.0"
+            ],
+            "authors": [
+                {
+                    "name": "Mario Döring",
+                    "homepage": "https://github.com/mario-deluna"
+                },
+                {
+                    "name": "Contributors",
+                    "homepage": "https://github.com/phpgl/ide-stubs/graphs/contributors"
+                }
+            ],
+            "description": "IDE Stubs for PHP-GLFW / OpenGL. (PHPStorm, VSCode, etc.)",
+            "homepage": "https://phpgl.net",
+            "keywords": [
+                "3d",
+                "Rendering",
+                "autocomplete",
+                "glfw",
+                "opengl",
+                "php-glfw",
+                "phpstorm"
+            ],
+            "support": {
+                "issues": "https://github.com/phpgl/ide-stubs/issues",
+                "source": "https://github.com/phpgl/ide-stubs/tree/v1.0.4"
+            },
+            "install-path": "../phpgl/ide-stubs"
+        }
+    ],
+    "dev": true,
+    "dev-package-names": [
+        "phpgl/ide-stubs"
+    ]
+}
