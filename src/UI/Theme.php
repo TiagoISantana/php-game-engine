@@ -16,6 +16,7 @@ final class Theme
         public array $text = [238, 243, 250, 255],
         public array $muted = [155, 173, 196, 255],
         public float $radius = 4.0,
+        public int $textPixelSize = 2,
     ) {
     }
 
@@ -33,9 +34,11 @@ final class Theme
     public function label(VGContext $context, array $bounds, string $text, bool $enabled = true): void
     {
         [$x, $y, $width, $height] = $bounds;
-        $characters = max(0, (int) floor(($width - 16.0) / 8.0));
+        $pixelSize = max(1, $this->textPixelSize);
+        $characters = max(0, (int) floor(($width - 16.0) / (4 * $pixelSize)));
         $text = strlen($text) > $characters && $characters > 3
             ? substr($text, 0, $characters - 3) . '...' : substr($text, 0, $characters);
-        Hud::drawBitmapText($context, $text, (int) ($x + 8), (int) ($y + ($height - 10) / 2), 2, $enabled ? $this->text : $this->muted);
+        Hud::drawBitmapText($context, $text, (int) ($x + 8), (int) ($y + ($height - 5 * $pixelSize) / 2),
+            $pixelSize, $enabled ? $this->text : $this->muted);
     }
 }

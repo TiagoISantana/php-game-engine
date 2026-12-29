@@ -373,7 +373,7 @@ final class Renderer
         $draws = [];
         $emitters = [];
         $positions = $directions = $colors = [];
-        $hasLightingVolume = $scene->lighting?->lightingVolume() !== null;
+        $lightingVolume = $scene->lighting?->lightingVolume();
         $time = $scene->effectTime ?? $time;
         $activeMeshes = [];
         $activeShaders = [];
@@ -389,7 +389,7 @@ final class Renderer
                     LightKind::Omni => 1.0,
                     LightKind::Spot => 2.0,
                 };
-                if ($entity->limitToLightingVolume && $hasLightingVolume) {
+                if ($entity->limitToLightingVolume && $lightingVolume !== null) {
                     $kind += 4.0;
                 }
                 array_push($positions, $position->x, $position->y, $position->z, max(0.01, $entity->range));
@@ -500,11 +500,12 @@ final class Renderer
 
         $lights = $colors === [] ? null
             : [intdiv(count($colors), 4), new FloatBuffer($positions), new FloatBuffer($directions), new FloatBuffer($colors)];
+        $particleLightingVolume = $lighting?->enabled || $lights !== null ? $lightingVolume : null;
         foreach ($views as $view) {
             $this->drawView($scene, $view, $direction, $lightMatrix, $draws, $time, $postActive, $lights, $shadowDistance);
             if ($emitters !== []) {
                 $this->particlePass ??= new ParticlePass();
-                $this->particlePass->draw($emitters, $view, $time, $postActive);
+                $this->particlePass->draw($emitters, $view, $time, $postActive, $particleLightingVolume);
                 $this->drawCalls += count($emitters);
             }
         }

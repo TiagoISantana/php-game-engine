@@ -12,6 +12,8 @@ use GameEngine\Scene\GlobalLighting;
 use GameEngine\Scene\Scene;
 use GL\Math\Vec3;
 
+ini_set('memory_limit', '-1');
+
 require __DIR__ . '/vendor/autoload.php';
 
 try {
