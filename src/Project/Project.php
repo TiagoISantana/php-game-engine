@@ -27,6 +27,7 @@ use GameEngine\Scene\LightKind;
 use GameEngine\Scene\Material3D;
 use GameEngine\Scene\Mesh;
 use GameEngine\Scene\MeshInstance3D;
+use GameEngine\Scene\ParticleStyle;
 use GameEngine\Scene\Node3D;
 use GameEngine\Scene\RigidBody3D;
 use GameEngine\Scene\Scene;
@@ -398,6 +399,7 @@ final class Project
                     $record['particles'] = [
                         'amount' => $entity->amount, 'lifetime' => $entity->lifetime, 'speed' => $entity->speed,
                         'pointSize' => $entity->pointSize, 'color' => $entity->color,
+                        'style' => $entity->style->value,
                     ];
                 }
                 if ($entity instanceof AnimationPlayer || $entity instanceof AnimationTree) {
@@ -643,6 +645,9 @@ final class Project
                 $entity->speed = self::readNumber($particles['speed'] ?? $entity->speed);
                 $entity->pointSize = self::readNumber($particles['pointSize'] ?? $entity->pointSize);
                 $entity->color = self::readVector($particles['color'] ?? $entity->color);
+                $style = $particles['style'] ?? ParticleStyle::Point->value;
+                $entity->style = (is_string($style) ? ParticleStyle::tryFrom($style) : null)
+                    ?? throw new RuntimeException('Invalid GPU particle style.');
             }
             $entity->position = new Vec3(...self::readVector($data['position'] ?? null));
             $entity->rotation = new Vec3(...self::readVector($data['rotation'] ?? null));

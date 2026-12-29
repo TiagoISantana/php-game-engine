@@ -13,12 +13,13 @@ use RuntimeException;
 /** @internal Packages the game and launcher around a supplied Windows or Linux runtime. */
 final class PortableBuild
 {
+    /** @param array{compiler: string, windres: string, architecture: string}|null $windowsTools */
     public static function write(
         string $build,
         string $game,
         string $staging,
         ExportPlatform $platform,
-        string $architecture,
+        ?array $windowsTools,
         string $title,
         string $project,
         string $buildId,
@@ -46,8 +47,8 @@ final class PortableBuild
             PortableAppIcon::install($icon, $bin . ($platform === ExportPlatform::Windows ? '/AppIcon.ico' : '/AppIcon.png'), $platform);
         }
 
-        if ($platform === ExportPlatform::Windows) {
-            self::writeWindowsLauncher($build . '/' . $title . '.exe', $staging, $architecture, $title,
+        if ($windowsTools !== null) {
+            self::writeWindowsLauncher($build . '/' . $title . '.exe', $staging, $windowsTools, $title,
                 $icon === null ? null : $bin . '/AppIcon.ico');
             return;
         }
@@ -72,11 +73,26 @@ final class PortableBuild
             SH . "\n", executable: true);
     }
 
-    private static function writeWindowsLauncher(string $destination, string $staging, string $architecture, string $title, ?string $icon): void
+    /** @return array{compiler: string, windres: string, architecture: string} */
+    public static function windowsTools(string $architecture): array
     {
         $prefix = $architecture . '-w64-mingw32-';
-        $compiler = self::windowsTool($prefix, 'gcc');
-        $windres = self::windowsTool($prefix, 'windres');
+        $directories = explode(PATH_SEPARATOR, getenv('PATH') ?: '');
+        if (PHP_OS_FAMILY === 'Darwin') {
+            // Finder and IDE launches may omit Homebrew from PATH.
+            $directories[] = '/opt/homebrew/bin';
+            $directories[] = '/usr/local/bin';
+        }
+        return [
+            'compiler' => self::windowsTool($directories, $prefix, 'gcc'),
+            'windres' => self::windowsTool($directories, $prefix, 'windres'),
+            'architecture' => $architecture,
+        ];
+    }
+
+    /** @param array{compiler: string, windres: string, architecture: string} $tools */
+    private static function writeWindowsLauncher(string $destination, string $staging, array $tools, string $title, ?string $icon): void
+    {
         $quotedTitle = self::resourceString($title);
         $iconEntry = $icon === null ? '' : '1 ICON ' . self::resourceString(str_replace('\\', '/', $icon));
         $source = $staging . '/launcher.rc';
@@ -103,20 +119,24 @@ final class PortableBuild
             END
             RC . "\n");
         $resource = $staging . '/launcher.o';
-        BuildCommand::run([$windres, '--codepage=65001', '-i', $source, '-O', 'coff', '-o', $resource]);
-        $bits = $architecture === 'i686' ? '-m32' : '-m64';
-        BuildCommand::run([$compiler, $bits, '-municode', '-mwindows', '-static', '-Os', '-s',
+        BuildCommand::run([$tools['windres'], '--codepage=65001', '-i', $source, '-O', 'coff', '-o', $resource]);
+        $bits = $tools['architecture'] === 'i686' ? '-m32' : '-m64';
+        BuildCommand::run([$tools['compiler'], $bits, '-municode', '-mwindows', '-static', '-Os', '-s',
             __DIR__ . '/../../templates/windows-launcher.c', $resource, '-luser32', '-o', $destination]);
     }
 
-    private static function windowsTool(string $prefix, string $name): string
+    /** @param list<string> $directories */
+    private static function windowsTool(array $directories, string $prefix, string $name): string
     {
         $suffix = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
         $programs = [$prefix . $name . $suffix];
         if (PHP_OS_FAMILY === 'Windows') {
             $programs[] = $name . $suffix;
         }
-        foreach (explode(PATH_SEPARATOR, getenv('PATH') ?: '') as $directory) {
+        foreach ($directories as $directory) {
+            if (trim($directory, '"') === '') {
+                continue;
+            }
             foreach ($programs as $program) {
                 $path = rtrim(trim($directory, '"'), '/\\') . DIRECTORY_SEPARATOR . $program;
                 if (is_file($path) && is_executable($path)) {
@@ -124,7 +144,9 @@ final class PortableBuild
                 }
             }
         }
-        throw new RuntimeException('Install MinGW-w64 and put ' . $prefix . $name . ' on PATH to export for Windows.');
+        $hint = PHP_OS_FAMILY === 'Darwin' ? 'Run brew install mingw-w64, then retry.'
+            : 'Add MinGW-w64 bin to PATH and restart the editor.';
+        throw new RuntimeException($hint . ' Missing ' . $prefix . $name . '.');
     }
 
     private static function resourceString(string $value): string

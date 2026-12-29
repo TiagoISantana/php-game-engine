@@ -67,10 +67,14 @@ php main.php --export "projects/FPS Arena" "builds/FPS Arena.app"
 
 Select **Choose PHP Runtime** and point it at a portable PHP 8.1+ distribution built for the target. Its root contains `php.exe` on Windows or `php` on Linux, along with its PHP-GLFW extension, Phar, zlib, and native dependencies. Include a `php.ini` at that root when PHP-GLFW needs to be loaded dynamically. Set `extension_dir` and load the extension using paths relative to the runtime folder. The exporter copies this folder into `bin/runtime`. Linux also searches `bin/runtime/lib` for native libraries.
 
-- **Windows** produces a folder with `<app-name>.exe` and `bin`. Double-click the executable. The launcher uses the app name and embeds the icon. Select an ICO file or convert a PNG or JPEG with PHP GD on the build host. Building the launcher requires MinGW-w64 for the supplied x86 or x64 runtime.
+- **Windows** produces a folder with `<app-name>.exe` and `bin`. Double-click the executable. The launcher uses the app name and embeds the icon. Select an ICO file or convert a PNG or JPEG with PHP GD on the build host. Building the launcher requires MinGW-w64 for the supplied x86 or x64 runtime. On macOS, install it with `brew install mingw-w64`. The exporter finds it in standard Homebrew installations or on the system `PATH`.
 - **Linux** produces a folder with `Play`, `Install Desktop Entry`, and `bin`. Run `./Play` or run `./"Install Desktop Entry"` to add the app name and icon to your application menu. Choose a PNG or use PHP GD to convert a JPEG. Run the installer again after moving the folder so the menu entry uses the new location. If the transfer drops Unix permissions, run `chmod +x Play "Install Desktop Entry" bin/runtime/php` first.
 
 These builds package the minified engine and game in `bin`. Writable game files live in a build-specific directory under local app data on Windows or the XDG data directory on Linux.
+
+Windows exports include an OpenAL DLL matching the PHP runtime's architecture. For audio, use a PHP distribution with FFI and its DLL dependencies. The exporter enables FFI in the copied `bin/runtime/php.ini` when it finds `php_ffi.dll` in the runtime's `ext` folder or beside `php.exe`.
+
+In the editor, choose the folder that will contain the build. The editor creates a new folder such as `FPS Arena Windows` and adds a number when a previous build already uses that name. The terminal command takes the full path for the new build.
 
 ```sh
 php main.php --export "projects/FPS Arena" "builds/FPS Arena Windows" windows "/path/to/windows-php"

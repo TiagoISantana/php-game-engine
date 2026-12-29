@@ -51,6 +51,7 @@ final class ProjectBuild
         $options ??= $savedOptions[$platform->value] ?? new ExportOptions();
         $title = $options->name ?? $project->name();
         $runtimeDirectory = null;
+        $windowsTools = null;
         if (!$mac) {
             $platform->checkFileName($title);
             $platform->checkFileName($project->name());
@@ -60,6 +61,9 @@ final class ProjectBuild
             $runtimeDirectory = PortablePhpRuntime::directory(AssetPath::absolute($options->runtimePath, $project->directory), $platform);
             if ($runtimeDirectory === $project->directory) {
                 throw new RuntimeException('Choose a separate folder for the PHP runtime.');
+            }
+            if ($platform === ExportPlatform::Windows) {
+                $windowsTools = PortableBuild::windowsTools(PortablePhpRuntime::architecture($runtimeDirectory, $platform));
             }
         }
         $icon = $options->iconPath === null ? null : AssetPath::absolute($options->iconPath, $project->directory);
@@ -96,17 +100,21 @@ final class ProjectBuild
                 self::writeLauncher($bin, $buildId, $project->name(), $modules, $options->name);
                 self::writeAppBundle($build, $title, $buildId, $icon !== null, $engine . '/templates/macos-launcher.m');
             } else {
-                self::copyTree($runtimeDirectory, $bin . '/runtime', excludedDirectories: [realpath($staging)], minify: false);
-                if ($platform === ExportPlatform::Linux && PHP_OS_FAMILY !== 'Windows' && !@chmod($bin . '/runtime/php', 0755)) {
+                $runtime = $bin . '/runtime';
+                self::copyTree($runtimeDirectory, $runtime, excludedDirectories: [realpath($staging)], minify: false);
+                if ($platform === ExportPlatform::Windows) {
+                    self::installWindowsOpenAl($runtime, $windowsTools['architecture']);
+                    PortablePhpRuntime::enableWindowsFfi($runtime);
+                } elseif (PHP_OS_FAMILY !== 'Windows' && !@chmod($runtime . '/php', 0755)) {
                     throw new RuntimeException('Could not make the Linux PHP binary executable.');
                 }
                 self::copyTree($engine . '/templates/portable-runtime.php', $engineFiles . '/templates/portable-runtime.php');
                 self::packEngine($engineFiles, $bin . '/' . self::ENGINE, [PHP_BINARY], 'templates/portable-runtime.php');
                 if ($platform === ExportPlatform::Windows) {
                     self::checkWindowsTree($files . '/game');
-                    self::checkWindowsTree($bin . '/runtime');
+                    self::checkWindowsTree($runtime);
                 }
-                PortableBuild::write($build, $files . '/game', $staging, $platform, PortablePhpRuntime::architecture($runtimeDirectory, $platform),
+                PortableBuild::write($build, $files . '/game', $staging, $platform, $windowsTools,
                     $title, $project->name(), $buildId, $icon);
             }
 
@@ -122,14 +130,30 @@ final class ProjectBuild
         return $destination;
     }
 
+    private static function installWindowsOpenAl(string $runtime, string $architecture): void
+    {
+        foreach (self::entries($runtime) as $entry) {
+            if (strcasecmp($entry->getFilename(), 'OpenAL32.dll') === 0 && $entry->isFile()) {
+                return;
+            }
+        }
+
+        $source = __DIR__ . '/../../templates/windows-openal';
+        self::copyTree($source . '/' . $architecture . '/OpenAL32.dll', $runtime . '/OpenAL32.dll', minify: false);
+        self::copyTree($source . '/source', self::availablePath($runtime, 'OpenAL Soft 1.24.3'), minify: false);
+    }
+
     public static function availablePath(string $parent, string $name, string $suffix = ''): string
     {
-        $prefix = $parent . DIRECTORY_SEPARATOR . $name;
+        $prefix = rtrim($parent, PHP_OS_FAMILY === 'Windows' ? '/\\' : '/') . DIRECTORY_SEPARATOR . $name;
         $path = $prefix . $suffix;
-        for ($number = 2; file_exists($path) || is_link($path); ++$number) {
+        for ($number = 2; ; ++$number) {
+            clearstatcache(true, $path);
+            if (!file_exists($path) && !is_link($path)) {
+                return $path;
+            }
             $path = $prefix . ' ' . $number . $suffix;
         }
-        return $path;
     }
 
     /** @param list<string> $excludedRuntimes */

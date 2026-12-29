@@ -11,6 +11,7 @@ final class GPUParticles3D extends Entity
     public float $lifetime = 2.5;
     public float $speed = 2.8;
     public float $pointSize = 12.0;
+    public ParticleStyle $style = ParticleStyle::Point;
     /** @var array{float, float, float} */
     public array $color = [0.42, 0.73, 1.0];
 

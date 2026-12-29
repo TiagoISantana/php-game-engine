@@ -195,30 +195,42 @@ final class ExportDialog
     {
         $parent = dirname($this->project->directory);
         $notice = '';
-        $mac = $this->platform === ExportPlatform::MacOS;
-        if ($mac && PHP_OS_FAMILY !== 'Darwin') {
+        if ($this->platform === ExportPlatform::MacOS && PHP_OS_FAMILY !== 'Darwin') {
             throw new RuntimeException('Build macOS apps on a Mac.');
         }
-        if (!$mac && $this->settings()->runtimePath === null) {
+        if ($this->platform !== ExportPlatform::MacOS && $this->settings()->runtimePath === null) {
             throw new RuntimeException('Choose a ' . $this->platform->label() . ' PHP runtime.');
         }
-        $name = $mac ? $this->appName() : $this->appName() . ' ' . $this->platform->label();
-        $suffix = $mac ? '.app' : '';
         if (MacFilePicker::isAvailable()) {
             try {
-                $folder = MacFilePicker::chooseFolder('Choose where to create the ' . $this->platform->label() . ' build', $parent);
+                $folder = MacFilePicker::chooseFolder('Choose a folder to hold the ' . $this->platform->label() . ' build', $parent);
             } catch (RuntimeException $error) {
                 $notice = $error->getMessage();
             }
             if ($notice === '') {
                 if ($folder !== null) {
-                    $this->exportTo(ProjectBuild::availablePath($folder, $name, $suffix));
+                    $this->exportToFolder($folder);
                 }
                 return;
             }
         }
-        $this->dialog = new TextDialog('Export Build', 'Path for the new ' . $this->platform->label() . ' build', 'Export', $this->exportTo(...),
-            path: ProjectBuild::availablePath($parent, $name, $suffix), notice: $notice);
+        $this->dialog = new TextDialog('Export Build', 'Folder where the build will be created', 'Export',
+            $this->exportToFolder(...), path: $parent, notice: $notice);
+    }
+
+    private function exportToFolder(string $folder): void
+    {
+        if ($folder === '') {
+            throw new RuntimeException('Choose a folder to hold the build.');
+        }
+        $folder = AssetPath::absolute($folder, getcwd() ?: dirname($this->project->directory));
+        $folderPath = rtrim($folder, PHP_OS_FAMILY === 'Windows' ? '/\\' : '/');
+        if (!is_dir($folder) && (file_exists($folderPath) || is_link($folderPath))) {
+            throw new RuntimeException('Choose an output folder, such as Downloads.');
+        }
+        $mac = $this->platform === ExportPlatform::MacOS;
+        $name = $mac ? $this->appName() : $this->appName() . ' ' . $this->platform->label();
+        $this->exportTo(ProjectBuild::availablePath($folder, $name, $mac ? '.app' : ''));
     }
 
     private function exportTo(string $path): void

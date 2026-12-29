@@ -1272,7 +1272,7 @@ php runtime.php "../My Game"</code></pre>
         <ol class="steps">
           <li>Choose <strong>Project → Set Start Scene</strong> for the launch scene. Apply any open script edits.</li>
           <li>Choose <strong>Project → Export Build</strong>. Set <strong>Platform</strong> and <strong>App Name</strong>, then use <strong>Choose Icon</strong> for artwork or <strong>Use Default</strong> for the platform icon.</li>
-          <li>Provide the target PHP runtime when exporting for Windows or Linux. Click <strong>Export</strong>, then choose the destination.</li>
+          <li>Provide the target PHP runtime when exporting for Windows or Linux. Click <strong>Export</strong>, then select a folder to hold the new build. The editor adds a number to the build name when an earlier export already uses it.</li>
           <li>Launch the result on its target platform. Use <strong>Save Project</strong> to keep each platform's settings in the editor.</li>
         </ol>
         <p>The editor exports current scene edits. The command-line exporter reads the saved project. Builds open fullscreen on the primary monitor with the FPS counter and F3 profiler disabled.</p>
@@ -1296,6 +1296,8 @@ open "../Builds/My Game.app"</code></pre>
         </details>
         <h3 id="export-portable">Windows and Linux</h3>
         <p>Use <strong>Choose PHP Runtime</strong> to select a portable PHP 8.1+ distribution for the target operating system and CPU. The folder needs <code>php.exe</code> on Windows or an executable <code>php</code> on Linux, PHP-GLFW, Phar, zlib, and their native dependencies. Set relative extension paths in the distribution's <code>php.ini</code> if needed. The exporter copies the distribution to <code>bin/runtime</code>. Linux also looks in <code>bin/runtime/lib</code> for native libraries.</p>
+        <p>Windows export finds MinGW-w64 on the build host's <code>PATH</code> or in a standard Homebrew installation on macOS. On macOS, install it with <code>brew install mingw-w64</code>.</p>
+        <p>Windows builds ship <code>OpenAL32.dll</code> alongside <code>php.exe</code>. For audio, include PHP FFI and its DLL dependencies in the selected runtime. The exporter enables FFI in the copied <code>php.ini</code> when it finds <code>php_ffi.dll</code> in <code>ext</code> or beside <code>php.exe</code>.</p>
         <div class="table-scroll">
           <table>
             <thead><tr><th scope="col">Platform</th><th scope="col">Output and launch</th><th scope="col">Custom icon</th></tr></thead>

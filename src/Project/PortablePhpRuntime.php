@@ -19,6 +19,37 @@ final class PortablePhpRuntime
         return $directory;
     }
 
+    /** Enable the FFI extension in the staged runtime when the distribution supplies it. */
+    public static function enableWindowsFfi(string $directory): void
+    {
+        $extension = is_file($directory . '/ext/php_ffi.dll') ? './ext/php_ffi.dll' : './php_ffi.dll';
+        if (!is_file($directory . '/' . $extension)) {
+            return;
+        }
+
+        $file = $directory . '/php.ini';
+        $ini = is_file($file) ? @file_get_contents($file) : '';
+        if ($ini === false) {
+            throw new RuntimeException('Could not read the bundled php.ini.');
+        }
+        // The launcher makes the portable runtime the working directory before starting PHP.
+        $bom = str_starts_with($ini, "\xef\xbb\xbf") ? substr($ini, 0, 3) : '';
+        $ini = substr($ini, strlen($bom));
+        preg_match_all('/^\h*extension\h*=\h*("[^"\r\n]*"|[^;\r\n]*)/mi', $ini, $entries);
+        foreach ($entries[1] as $entry) {
+            $name = basename(str_replace('\\', '/', trim($entry, " \t\"'")));
+            if (in_array(strtolower($name), ['ffi', 'php_ffi.dll'], true)) {
+                return;
+            }
+        }
+
+        $eol = str_contains($ini, "\r\n") ? "\r\n" : "\n";
+        $configured = $bom . 'extension="' . $extension . '"' . $eol . $ini;
+        if (@file_put_contents($file, $configured) !== strlen($configured)) {
+            throw new RuntimeException('Could not enable FFI in the bundled php.ini.');
+        }
+    }
+
     public static function architecture(string $directory, ExportPlatform $platform): string
     {
         $file = $directory . ($platform === ExportPlatform::Windows ? '/php.exe' : '/php');

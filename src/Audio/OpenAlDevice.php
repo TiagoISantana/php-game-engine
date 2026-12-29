@@ -31,9 +31,17 @@ final class OpenAlDevice
 
     public function __construct()
     {
+        if (!class_exists(FFI::class, false)) {
+            throw new RuntimeException(PHP_OS_FAMILY === 'Windows'
+                ? 'PHP FFI is unavailable. Check php_ffi.dll and its dependencies in the PHP runtime.'
+                : 'Enable the PHP FFI extension in php.ini (extension=ffi).');
+        }
+        if (in_array(strtolower((string) ini_get('ffi.enable')), ['', '0', 'off', 'false', 'no', 'none'], true)) {
+            throw new RuntimeException('Set ffi.enable=1 in php.ini for audio.');
+        }
         $libraries = match (PHP_OS_FAMILY) {
             'Darwin' => ['/System/Library/Frameworks/OpenAL.framework/OpenAL'],
-            'Windows' => ['OpenAL32.dll'],
+            'Windows' => [dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'OpenAL32.dll', 'OpenAL32.dll'],
             default => ['libopenal.so.1', 'libopenal.so'],
         };
         $definition = <<<'C'
@@ -60,16 +68,18 @@ final class OpenAlDevice
             void alListener3f(int, float, float, float);
             void alListenerfv(int, const float *);
             C;
-        $api = null;
+        $api = $loadError = null;
         foreach ($libraries as $library) {
             try {
                 $api = FFI::cdef($definition, $library);
                 break;
-            } catch (Throwable) {
-                // Try the next platform library name.
+            } catch (Throwable $error) {
+                $loadError = $error;
             }
         }
-        $this->api = $api ?? throw new RuntimeException('Audio needs PHP FFI and a system OpenAL library.');
+        $this->api = $api ?? throw new RuntimeException(PHP_OS_FAMILY === 'Windows'
+            ? 'Could not load OpenAL32.dll. Place a DLL matching PHP beside php.exe.'
+            : 'Could not load the OpenAL audio library.', previous: $loadError);
         try {
             $this->device = $api->alcOpenDevice(null);
             if ($this->device === null || FFI::isNull($this->device)) {
