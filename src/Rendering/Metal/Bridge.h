@@ -8,6 +8,7 @@ void pge_metal_release(void *resource);
 int pge_metal_begin(void *renderer, unsigned int width, unsigned int height, int exportDepth, char *error, unsigned int errorSize);
 void pge_metal_begin_shadows(void *renderer);
 int pge_metal_sdf_upload(void *renderer, const char *distance, const char *surfaces, unsigned int size, unsigned int probes);
+int pge_metal_ray_upload(void *renderer, int instances, const char *bytes, unsigned int length);
 void pge_metal_sdf_bake(void *renderer, const char *uniforms, unsigned int face);
 void pge_metal_begin_scene(void *renderer);
 void pge_metal_view(void *renderer, unsigned int x, unsigned int y, unsigned int width, unsigned int height, const char *uniforms, float time);

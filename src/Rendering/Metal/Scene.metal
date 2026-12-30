@@ -9,6 +9,7 @@ struct ViewUniforms {
     float4 lightPosition[16], lightDirection[16], lightColor[16];
     float4 lightBlockerInfo, lightBlockerRows[24 * 3];
     float lightBlockerMasks[24];
+    float4 rayShadow;
 };
 
 struct DrawUniforms {
@@ -74,9 +75,13 @@ bool localLightBlocked(float3 start, float3 end, uint light, constant ViewUnifor
     return false;
 }
 
+/* PGE_RAY_SHADOWS */
+
 float3 localLights(float3 world, float3 normal, float3 eye, float3 albedo, float3 specular, float exponent,
-    bool indoors, constant ViewUniforms &view) {
+    bool indoors, constant ViewUniforms &view, bool trace RAY_PARAMS) {
     float3 result = 0;
+    float traceStrength = trace && view.rayShadow.x > 0.0
+        ? view.rayShadow.x * (1.0 - smoothstep(view.rayShadow.y * 0.85, view.rayShadow.y, distance(world, view.eyeAndAxis.xyz))) : 0.0;
     for (uint i = 0; i < uint(view.flags.y); ++i) {
         float4 color = view.lightColor[i];
         float4 position = view.lightPosition[i];
@@ -103,8 +108,15 @@ float3 localLights(float3 world, float3 normal, float3 eye, float3 albedo, float
         }
         float diffuse = max(0.0f, dot(normal, toward));
         if (diffuse <= 0 || attenuation <= 0) continue;
-        if (view.lightBlockerInfo.x > 0.0 && kind > 0.0
-            && localLightBlocked(world + toward * min(0.008f, distance(position.xyz, world) * 0.5f), position.xyz, i, view)) continue;
+        if (kind > 0.0) {
+            if (traceStrength > 0.0 && (uint(view.rayShadow.z) & (1u << i)) != 0u) {
+                if (rayShadowBlocked(world + normal * 0.004, position.xyz, int(view.rayShadow.w) RAY_ARGS)) {
+                    attenuation *= 1.0 - traceStrength;
+                    if (attenuation <= 0) continue;
+                }
+            } else if (view.lightBlockerInfo.x > 0.0
+                && localLightBlocked(world + toward * min(0.008f, distance(position.xyz, world) * 0.5f), position.xyz, i, view)) continue;
+        }
         float glint = pow(max(0.0f, dot(normal, normalized(toward + eye))), exponent);
         result += color.rgb * attenuation * diffuse * (albedo + glint * specular);
     }
@@ -186,7 +198,7 @@ kernel void bakeSdfgi(uint3 cell [[thread_position_in_grid]], constant ViewUnifo
         bool indoors = insideVolume(world, view);
         float3 incoming = albedo * (mix(view.groundLightAndStrength.xyz, view.skyLightAndExposure.xyz, facing.y * 0.5 + 0.5) * 0.4
             + view.sunLightAndSpecular.xyz * lambert * sunlightVisibility(world, lambert, view, shadow, false) + surface.w)
-            + localLights(world, facing, -ray, albedo, float3(0), 1.0, indoors, view);
+            + localLights(world, facing, -ray, albedo, float3(0), 1.0, indoors, view, false, nullptr, nullptr);
         float distance = travelled * view.sdfOriginCell.w;
         bounce += incoming * (indoors ? view.volumeMax.w : 1.0) / (1.0 + distance * distance * 0.16);
     }
@@ -214,7 +226,7 @@ float3 sampleSdfgi(texture3d<float> irradiance, float3 world, float3 normal, con
 }
 
 float3 shade(float3 color, float3 world, float3 normal, float3 material, bool useMaterial,
-    constant ViewUniforms &view, depth2d<float> shadow, float3 bounce) {
+    constant ViewUniforms &view, depth2d<float> shadow, float3 bounce RAY_PARAMS) {
     float3 base = pow(clamp(color, 0.0, 1.0), float3(2.2));
     if (view.flags.x <= 0.0 && view.flags.y <= 0.0) {
         return useMaterial && material.z > 0 ? toneMap(base * (1 + material.z)) : color;
@@ -241,11 +253,11 @@ float3 shade(float3 color, float3 world, float3 normal, float3 material, bool us
         float3 diffuse = base * (1 - metallic) * (ambient + sunLight * lit);
         float3 reflection = fresnel * (mix(ground, sky, horizon) + sunLight * highlight * lit * (0.2 + specular));
         hdr = diffuse + reflection + base * emission + localLights(world, normal, eye, base * (1 - metallic),
-            fresnel * (0.2 + specular), exponent, indoors, view);
+            fresnel * (0.2 + specular), exponent, indoors, view, true RAY_ARGS);
     } else {
         float highlight = pow(max(0.0f, dot(normal, normalized(sun + eye))), 48.0) * specular;
         hdr = base * (ambient + sunLight * lit) + sunLight * highlight * lit
-            + localLights(world, normal, eye, base, float3(specular), 48, indoors, view);
+            + localLights(world, normal, eye, base, float3(specular), 48, indoors, view, true RAY_ARGS);
     }
     return toneMap(hdr * exp2(view.skyLightAndExposure.w) * (indoors ? view.volumeMax.w : 1.0));
 }
@@ -271,7 +283,7 @@ float3 surface(float3 albedo, float3 world, float3 normal, float time) {
 
 fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], bool frontFacing [[front_facing]],
     constant ViewUniforms &view [[buffer(0)]], constant DrawUniforms &draw [[buffer(1)]],
-    constant float &time [[buffer(3)]],
+    constant float &time [[buffer(3)]], const device float4 *rayMeshes [[buffer(4)]], const device float4 *rayInstances [[buffer(5)]],
     texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]], texture3d<float> irradiance [[texture(4)]]) {
     bool material = draw.albedo.w > 0;
     float3 color = material ? draw.albedo.rgb : in.color;
@@ -287,7 +299,7 @@ fragment float4 surfaceFragment(SurfaceVertex in [[stage_in]], bool frontFacing 
     float gloss = 1.0 - draw.settings.x;
     float reflectance = (0.04 + 0.96 * draw.settings.y) * gloss * gloss;
     float3 bounce = sampleSdfgi(irradiance, in.world, normal, view);
-    return float4(shade(color, in.world, normal, draw.settings.xyz, material, view, shadow, bounce),
+    return float4(shade(color, in.world, normal, draw.settings.xyz, material, view, shadow, bounce RAY_ARGS),
         view.flags.w > 0 ? (material ? reflectance : 0.0) : 1.0);
 }
 
@@ -363,7 +375,8 @@ float gridLine(float2 coordinate, float2 pixelSize) {
     return max(coverage.x * visible.x, coverage.y * visible.y);
 }
 
-fragment float4 gridFragment(ViewRay in [[stage_in]], constant ViewUniforms &view [[buffer(0)]], depth2d<float> shadow [[texture(1)]]) {
+fragment float4 gridFragment(ViewRay in [[stage_in]], constant ViewUniforms &view [[buffer(0)]], depth2d<float> shadow [[texture(1)]],
+    const device float4 *rayMeshes [[buffer(4)]], const device float4 *rayInstances [[buffer(5)]]) {
     int axis = int(view.eyeAndAxis.w) & 3;
     bool ortho = view.eyeAndAxis.w >= 4.0;
     float3 ray = in.farPoint - in.nearPoint;
@@ -382,7 +395,7 @@ fragment float4 gridFragment(ViewRay in [[stage_in]], constant ViewUniforms &vie
     color = mix(color, axis == 1 ? blue : green, column);
     float fade = ortho ? 1.0 : 1.0 - smoothstep(0.20f, 0.82f, t);
     if (!ortho && view.flags.x > 0.0) {
-        float3 ground = shade(float3(0.16, 0.19, 0.24), world, float3(0, 1, 0), float3(0), false, view, shadow, float3(0));
+        float3 ground = shade(float3(0.16, 0.19, 0.24), world, float3(0, 1, 0), float3(0), false, view, shadow, float3(0) RAY_ARGS);
         return float4(mix(ground, color.rgb, color.a), fade);
     }
     return float4(color.rgb, color.a * fade);

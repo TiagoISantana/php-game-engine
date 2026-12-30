@@ -67,12 +67,14 @@ final class Renderer implements SceneRenderer
         GLSL;
     private const SHADOW_SIZE = 2048;
     private const MAX_SCENE_LIGHTS = 16;
+    private const RAY_MESH_UNIT = 7;
     private const LIGHT_UNIFORMS = [
         'lightingEnabled', 'shadowEnabled', 'shadowMap', 'lightViewProjection', 'sunDirection', 'sunLight',
         'skyLight', 'groundLight', 'shadowStrength', 'shadowSoftness', 'shadowDistance', 'specular', 'exposure', 'eyePosition',
         'sceneLightCount', 'sceneLightPositions[0]', 'sceneLightDirections[0]', 'sceneLightColors[0]',
         'lightingVolumeMin', 'lightingVolumeMax', 'sdfIrradiance', 'sdfOriginCell', 'sdfgiStrength',
         'lightBlockerCount', 'lightBlockerRows[0]', 'lightBlockerMasks[0]',
+        'rayMeshes', 'rayInstances', 'rayShadow',
     ];
     private const VIEW_RAY_VERTEX_SHADER = <<<'GLSL'
         uniform mat4 viewProjection;
@@ -115,7 +117,8 @@ final class Renderer implements SceneRenderer
         }
         GLSL;
     private const LIGHTING_SHADER = self::TONE_MAPPING_SHADER . "\n#define MAX_SCENE_LIGHTS " . self::MAX_SCENE_LIGHTS
-        . "\n#define MAX_LIGHT_BLOCKERS " . LocalLightOcclusion::MAX_BLOCKERS . "\n" . <<<'GLSL'
+        . "\n#define MAX_LIGHT_BLOCKERS " . LocalLightOcclusion::MAX_BLOCKERS . "\n#ifdef RAY_TRACED_SHADOWS\n"
+        . RayShadowBvh::SHADER . "\n#endif\n" . <<<'GLSL'
         uniform bool lightingEnabled;
         uniform bool shadowEnabled;
         uniform sampler2DShadow shadowMap;
@@ -139,6 +142,7 @@ final class Renderer implements SceneRenderer
         uniform int lightBlockerCount;
         uniform vec4 lightBlockerRows[MAX_LIGHT_BLOCKERS * 3];
         uniform float lightBlockerMasks[MAX_LIGHT_BLOCKERS];
+        uniform vec4 rayShadow;
 
         bool insideLightingVolume(vec3 world) {
             return lightingVolumeMin.w > 0.0 && all(greaterThanEqual(world, lightingVolumeMin.xyz))
@@ -164,6 +168,10 @@ final class Renderer implements SceneRenderer
 
         vec3 shadeSceneLights(vec3 world, vec3 normal, vec3 view, vec3 albedo, vec3 specularColor, float exponent, bool indoors) {
             vec3 light = vec3(0.0);
+            #ifdef RAY_TRACED_SHADOWS
+            float traceStrength = rayShadow.x > 0.0
+                ? rayShadow.x * (1.0 - smoothstep(rayShadow.y * 0.85, rayShadow.y, distance(world, eyePosition))) : 0.0;
+            #endif
             for (int i = 0; i < sceneLightCount; ++i) {
                 vec4 position = sceneLightPositions[i];
                 vec4 direction = sceneLightDirections[i];
@@ -197,9 +205,19 @@ final class Renderer implements SceneRenderer
                 if (diffuse <= 0.0 || attenuation <= 0.0) {
                     continue;
                 }
-                if (lightBlockerCount > 0 && kind > 0.0
-                    && localLightBlocked(world + towardLight * min(0.008, length(position.xyz - world) * 0.5), position.xyz, i)) {
-                    continue;
+                if (kind > 0.0) {
+                    bool traceLight = false;
+                    #ifdef RAY_TRACED_SHADOWS
+                    traceLight = traceStrength > 0.0 && (uint(rayShadow.z) & (1u << uint(i))) != 0u;
+                    if (traceLight && rayShadowBlocked(world + normal * 0.004, position.xyz, int(rayShadow.w))) {
+                        attenuation *= 1.0 - traceStrength;
+                        if (attenuation <= 0.0) continue;
+                    }
+                    #endif
+                    if (!traceLight && lightBlockerCount > 0
+                        && localLightBlocked(world + towardLight * min(0.008, length(position.xyz - world) * 0.5), position.xyz, i)) {
+                        continue;
+                    }
                 }
                 vec3 halfway = towardLight + view;
                 halfway /= max(length(halfway), 0.0001);
@@ -339,6 +357,12 @@ final class Renderer implements SceneRenderer
     private ?SdfGlobalIllumination $sdfgi = null;
     /** @var array{int, ?FloatBuffer, ?FloatBuffer} */
     private array $lightBlockers = [0, null, null];
+    private ?RayShadowScene $rayShadows = null;
+    private array $rayShadowSettings = RayShadowScene::OFF;
+    private ?array $rayTextures = null;
+    private ?array $rayBuffers = null;
+    private int $rayMeshVersion = -1;
+    private ?FloatBuffer $rayInstances = null;
     private ?ParticlePass $particlePass = null;
     private ?int $viewportVertexArray = null;
     private ?int $skyProgram = null;
@@ -375,7 +399,7 @@ final class Renderer implements SceneRenderer
 
     private static function makeSurfaceProgram(string $surface): int
     {
-        $fragmentSource = "#version 410 core\n" . self::LIGHTING_SHADER . "\n" . self::MATERIAL_SHADER
+        $fragmentSource = "#version 410 core\n#define RAY_TRACED_SHADOWS\n" . self::LIGHTING_SHADER . "\n" . self::MATERIAL_SHADER
             . "\n#line 1 1\n" . $surface . "\n#line 1 2\n" . <<<'GLSL'
             in vec3 vertexColor;
             in vec3 worldPosition;
@@ -534,6 +558,7 @@ final class Renderer implements SceneRenderer
         [$blockerCount, $blockerRows, $blockerMasks] = LocalLightOcclusion::build($blockers, $positions, $colors);
         $this->lightBlockers = [$blockerCount, $blockerCount > 0 ? new FloatBuffer($blockerRows) : null,
             $blockerCount > 0 ? new FloatBuffer($blockerMasks) : null];
+        $this->updateRayShadows($scene, RayShadowScene::view($views), $positions, $colors);
         $sdfView = SdfProbeCache::view($views, $lighting);
         if ($sdfView === null) {
             $this->sdfgi?->clear();
@@ -624,7 +649,8 @@ final class Renderer implements SceneRenderer
                     'albedoTextureEnabled', 'meshUvEnabled', 'albedoImage', 'albedoUvTransform', 'meshMinimum', 'meshSize']);
             if ($program !== $previous) {
                 glUseProgram($program);
-                $this->setLighting($program, $lighting, $view->eye, $direction, $lightMatrix, $lights, $shadowDistance, $perspective);
+                $this->setLighting($program, $lighting, $view->eye, $direction, $lightMatrix, $lights, $shadowDistance,
+                    withSdfgi: $perspective, withRayShadows: $perspective);
                 glUniform1f($uniforms['surfaceTime'], $time);
                 glUniform1i($uniforms['writeReflectionMask'], (int) $postActive);
                 glUniform1i($uniforms['albedoImage'], 0);
@@ -965,6 +991,44 @@ final class Renderer implements SceneRenderer
         ++$this->triangles;
     }
 
+    private function updateRayShadows(Scene $scene, ?ViewportProjection $view, array $positions, array $colors): void
+    {
+        $this->rayShadowSettings = RayShadowScene::OFF;
+        $meshes = $instances = $empty = null;
+        $version = $this->rayMeshVersion;
+        if ($this->rayTextures === null) {
+            glGenTextures(2, $meshTexture, $instanceTexture);
+            glGenBuffers(2, $meshBuffer, $instanceBuffer);
+            $this->rayTextures = [$meshTexture, $instanceTexture];
+            $this->rayBuffers = [$meshBuffer, $instanceBuffer];
+            $empty = new FloatBuffer([0.0, 0.0, 0.0, 0.0]);
+        }
+        if ($view !== null && RayShadowScene::enabled($scene->lighting) && $positions !== []) {
+            if ($this->rayShadows === null) {
+                $limit = 0;
+                glGetInteger64v(GL_MAX_TEXTURE_BUFFER_SIZE, $limit);
+                $this->rayShadows = new RayShadowScene(min($limit, RayShadowScene::MAX_TEXELS));
+            }
+            [$this->rayShadowSettings, $meshes, $instances, $version] = $this->rayShadows->update($scene, $view->eye, $positions, $colors);
+        }
+        foreach ([$meshes, $instances] as $index => $data) {
+            glActiveTexture(GL_TEXTURE0 + self::RAY_MESH_UNIT + $index);
+            glBindTexture(GL_TEXTURE_BUFFER, $this->rayTextures[$index]);
+            $changed = $index === 0 ? $this->rayMeshVersion !== $version : $this->rayInstances !== $instances;
+            if ($empty !== null || ($data !== null && $changed)) {
+                glBindBuffer(GL_TEXTURE_BUFFER, $this->rayBuffers[$index]);
+                glBufferData(GL_TEXTURE_BUFFER, $data ?? $empty, $index === 0 ? GL_STATIC_DRAW : GL_DYNAMIC_DRAW);
+                glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA32F, $this->rayBuffers[$index]);
+            }
+        }
+        glBindBuffer(GL_TEXTURE_BUFFER, 0);
+        glActiveTexture(GL_TEXTURE0);
+        if ($instances !== null) {
+            $this->rayMeshVersion = $version;
+            $this->rayInstances = $instances;
+        }
+    }
+
     /** @param array{int, FloatBuffer, FloatBuffer, FloatBuffer}|null $lights */
     private function setLighting(
         int $program,
@@ -975,6 +1039,7 @@ final class Renderer implements SceneRenderer
         ?array $lights = null,
         float $shadowDistance = 0.0,
         bool $withSdfgi = false,
+        bool $withRayShadows = false,
     ): void
     {
         if (!isset($this->lightingUniforms[$program])) {
@@ -988,6 +1053,9 @@ final class Renderer implements SceneRenderer
         glUniform1i($uniforms['lightingEnabled'], (int) $enabled);
         glUniform1i($uniforms['shadowMap'], 1);
         glUniform1i($uniforms['sceneLightCount'], $lights[0] ?? 0);
+        glUniform1i($uniforms['rayMeshes'], self::RAY_MESH_UNIT);
+        glUniform1i($uniforms['rayInstances'], self::RAY_MESH_UNIT + 1);
+        glUniform4f($uniforms['rayShadow'], ...($withRayShadows ? $this->rayShadowSettings : RayShadowScene::OFF));
         [$blockerCount, $blockerRows, $blockerMasks] = $this->lightBlockers;
         glUniform1i($uniforms['lightBlockerCount'], $lights === null ? 0 : $blockerCount);
         if ($lights !== null && $blockerCount > 0) {

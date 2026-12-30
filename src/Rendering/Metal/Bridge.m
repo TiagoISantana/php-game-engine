@@ -15,6 +15,7 @@ typedef struct {
     simd_float4 lightPosition[16], lightDirection[16], lightColor[16];
     simd_float4 lightBlockerInfo, lightBlockerRows[24 * 3];
     float lightBlockerMasks[24];
+    simd_float4 rayShadow;
 } ViewUniforms;
 
 typedef struct {
@@ -22,7 +23,7 @@ typedef struct {
     simd_float4 albedo, settings, uv, minimum, size;
 } DrawUniforms;
 
-_Static_assert(sizeof(ViewUniforms) == 2336, "Metal view uniform ABI");
+_Static_assert(sizeof(ViewUniforms) == 2352, "Metal view uniform ABI");
 _Static_assert(sizeof(DrawUniforms) == 208, "Metal draw uniform ABI");
 
 @interface PGMetalMesh : NSObject
@@ -47,6 +48,7 @@ _Static_assert(sizeof(DrawUniforms) == 208, "Metal draw uniform ABI");
 @property id<MTLDepthStencilState> opaqueDepth, skyTest, gridTest;
 @property id<MTLTexture> white, shadowMap, color, depth, convertedDepth;
 @property id<MTLTexture> sdfField, sdfSurfaces, sdfActive, sdfPending, sdfEmpty;
+@property id<MTLBuffer> rayMeshes, rayInstances, rayEmpty;
 @property id<MTLCommandBuffer> frame;
 @property id<MTLRenderCommandEncoder> encoder;
 @property unsigned width, height;
@@ -189,9 +191,11 @@ void *pge_metal_create(const char *shader, char *error, unsigned size)
         renderer.gridTest = depthState(renderer.device, MTLCompareFunctionLess, NO);
         renderer.shadowMap = depthTexture(renderer.device, 2048, 2048);
         renderer.sdfEmpty = sdfTexture(renderer.device, 1, 1, NO);
+        simd_float4 empty = {0, 0, 0, 0};
+        renderer.rayEmpty = [renderer.device newBufferWithBytes:&empty length:sizeof(empty) options:MTLResourceStorageModeShared];
         const char white[] = {(char)255, (char)255, (char)255, (char)255};
         renderer.white = CFBridgingRelease(pge_metal_texture((__bridge void *)renderer, white, 1, 1, 0));
-        if (!renderer.shadowMap || !renderer.white || !renderer.sdfEmpty) {
+        if (!renderer.shadowMap || !renderer.white || !renderer.sdfEmpty || !renderer.rayEmpty) {
             fail(error, size, @"Could not allocate Metal resources.");
             return NULL;
         }
@@ -420,6 +424,22 @@ void pge_metal_sdf_bake(void *handle, const char *uniforms, unsigned face)
     }
 }
 
+int pge_metal_ray_upload(void *handle, int instances, const char *bytes, unsigned length)
+{
+    @autoreleasepool {
+        PGMetalRenderer *renderer = (__bridge PGMetalRenderer *)handle;
+        id<MTLBuffer> buffer = length == 0 ? nil
+            : [renderer.device newBufferWithBytes:bytes length:length options:MTLResourceStorageModeShared];
+        if (length > 0 && !buffer) return 0;
+        if (instances) {
+            renderer.rayInstances = buffer;
+        } else {
+            renderer.rayMeshes = buffer;
+        }
+        return 1;
+    }
+}
+
 void pge_metal_begin_scene(void *handle)
 {
     @autoreleasepool {
@@ -438,6 +458,8 @@ void pge_metal_view(void *handle, unsigned x, unsigned y, unsigned width, unsign
     [renderer.encoder setViewport:(MTLViewport){x, y, width, height, 0.0, 1.0}];
     [renderer.encoder setFragmentBytes:&renderer->viewUniforms length:sizeof(renderer->viewUniforms) atIndex:0];
     [renderer.encoder setFragmentBytes:&time length:sizeof(time) atIndex:3];
+    [renderer.encoder setFragmentBuffer:renderer.rayMeshes ?: renderer.rayEmpty offset:0 atIndex:4];
+    [renderer.encoder setFragmentBuffer:renderer.rayInstances ?: renderer.rayEmpty offset:0 atIndex:5];
     [renderer.encoder setFragmentTexture:renderer.shadowMap atIndex:1];
     [renderer.encoder setFragmentTexture:renderer.sdfActive ?: renderer.sdfEmpty atIndex:4];
 }

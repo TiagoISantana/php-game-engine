@@ -527,6 +527,17 @@ $lantern-&gt;limitToLightingVolume = true;</code></pre>
           <pre tabindex="0"><code data-language="php">$wall = $scene-&gt;findNode('Bedroom partition north');
 $wall?-&gt;addToGroup('local_light_blocker');</code></pre>
         </details>
+        <h3 id="ray-traced-shadows">Ray-traced shadows</h3>
+        <p>Open <strong>Lighting → Ray-Traced Shadows</strong> and turn on <strong>Enabled</strong>. Nearby omni and spot lights trace rays against mesh triangles in the perspective viewport on Metal and OpenGL. Doorways and other openings follow the mesh shape. <strong>Strength</strong> dims blocked light, <strong>Camera radius</strong> limits the effect to nearby surfaces, and <strong>Local lights</strong> sets how many nearby lights trace rays.</p>
+        <p>Mesh preparation runs over several frames. Moving a rigid mesh updates its shadow using its existing triangle data. Skinned meshes can receive ray-traced shadows. Add a mesh to <code>no_ray_shadow</code> to exclude it as a caster, such as a decorative lampshade that should let light through.</p>
+        <details class="example">
+          <summary>PHP example · Enable ray-traced local shadows</summary>
+          <pre tabindex="0"><code data-language="php">$lighting = $scene-&gt;lighting ??= new GlobalLighting();
+$lighting-&gt;rayTracedShadows = true;
+$lighting-&gt;rayShadowStrength = 0.85;
+$lighting-&gt;rayShadowDistance = 18.0;
+$lighting-&gt;rayShadowLightLimit = 2.0;</code></pre>
+        </details>
         <h3 id="indirect-lighting">SSR, SSAO, SSIL, and SDFGI</h3>
         <p>Open <strong>Lighting</strong> and scroll to <strong>Screen-space lighting</strong> or <strong>World-space lighting</strong>. Increase an effect's strength to preview it in perspective. Set the strength to zero to disable it. Save the project to keep your settings for Play and exports.</p>
         <ul>

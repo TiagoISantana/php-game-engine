@@ -36,6 +36,11 @@ final class LightingSidebar
         ['slider', 'Strength', 'shadowStrength', 0.0, 1.0],
         ['slider', 'Softness', 'shadowSoftness', 0.0, 5.0],
         ['slider', 'Camera radius', 'shadowDistance', 0.0, 200.0],
+        ['section', 'Ray-Traced Shadows'],
+        ['toggle', 'Enabled', 'rayTracedShadows'],
+        ['slider', 'Strength', 'rayShadowStrength', 0.0, 1.0],
+        ['slider', 'Camera radius', 'rayShadowDistance', 4.0, 80.0],
+        ['slider', 'Local lights', 'rayShadowLightLimit', 1.0, 4.0, 1.0],
         ['section', 'View'],
         ['slider', 'Exposure EV', 'exposure', -3.0, 3.0],
         ['section', 'Screen-space lighting'],
@@ -62,7 +67,7 @@ final class LightingSidebar
     private int $contentHeight = 16;
     private float $scroll = 0.0;
 
-    /** @var array{string, int|null, float, float, int, int}|null */
+    /** @var array{string, int|null, float, float, int, int, float}|null */
     private ?array $slider = null;
 
     /**
@@ -135,13 +140,13 @@ final class LightingSidebar
                 }
             } elseif ($type === 'slider' && $y >= $top + 16) {
                 [$left, $width] = $this->track();
-                $this->slider = [$property, null, $row[3], $row[4], $left, $width];
+                $this->slider = [$property, null, $row[3], $row[4], $left, $width, $row[5] ?? 0.0];
                 $this->dragTo($x);
             } elseif ($type === 'color' && $y >= $top + 17) {
                 foreach ([0, 1, 2] as $channel) {
                     [$left, $width] = $this->track($channel);
                     if ($x >= $left && $x <= $left + $width) {
-                        $this->slider = [$property, $channel, 0.0, 1.0, $left, $width];
+                        $this->slider = [$property, $channel, 0.0, 1.0, $left, $width, 0.0];
                         $this->dragTo($x);
                         break;
                     }
@@ -156,9 +161,12 @@ final class LightingSidebar
         if ($this->slider === null) {
             return;
         }
-        [$property, $channel, $minimum, $maximum, $left, $width] = $this->slider;
+        [$property, $channel, $minimum, $maximum, $left, $width, $step] = $this->slider;
         $fraction = max(0.0, min(1.0, ($x - $left) / $width));
         $value = $minimum + ($maximum - $minimum) * $fraction;
+        if ($step > 0.0) {
+            $value = $minimum + round(($value - $minimum) / $step) * $step;
+        }
         if ($channel === null) {
             if ($this->lighting->{$property} === $value) {
                 return;
@@ -229,7 +237,7 @@ final class LightingSidebar
             $value = $this->lighting->{$property};
             $text = $property === 'azimuth' || $property === 'elevation'
                 ? number_format($value, 0, '.', '') . ' DEG'
-                : number_format($value, $property === 'fogDensity' ? 3 : 2, '.', '');
+                : number_format($value, isset($row[5]) ? 0 : ($property === 'fogDensity' ? 3 : 2), '.', '');
             Hud::drawBitmapText($context, $label, $left, $top + 4, 2);
             Hud::drawBitmapText($context, $text, $right - (strlen($text) * 8 - 2), $top + 4, 2, [183, 197, 219, 255]);
             self::drawTrack($context, $left, $top + 21, $width, ($value - $min) / ($max - $min), [91, 157, 244, 255]);

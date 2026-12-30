@@ -10,6 +10,8 @@ use GameEngine\Rendering\Frustum;
 use GameEngine\Rendering\LocalLightOcclusion;
 use GameEngine\Rendering\ParticlePass;
 use GameEngine\Rendering\PostProcessing;
+use GameEngine\Rendering\RayShadowBvh;
+use GameEngine\Rendering\RayShadowScene;
 use GameEngine\Rendering\Renderer;
 use GameEngine\Rendering\SceneRenderer;
 use GameEngine\Rendering\SdfProbeCache;
@@ -83,6 +85,9 @@ final class MetalRenderer implements SceneRenderer
     private ?PostProcessing $post = null;
     private ?ParticlePass $particles = null;
     private ?SdfProbeCache $sdfgi = null;
+    private ?RayShadowScene $rayShadows = null;
+    private int $rayMeshVersion = -1;
+    private ?FloatBuffer $rayInstances = null;
     /** @var array{array, Mat4}|null */
     private ?array $shadowCache = null;
     private int $drawCalls = 0;
@@ -105,7 +110,7 @@ final class MetalRenderer implements SceneRenderer
         $this->presentHeight = glGetUniformLocation($this->presentProgram, 'height');
         $this->presentDepth = glGetUniformLocation($this->presentProgram, 'copyDepth');
 
-        $this->shader = file_get_contents(__DIR__ . '/Scene.metal');
+        $this->shader = str_replace('/* PGE_RAY_SHADOWS */', RayShadowBvh::SHADER, file_get_contents(__DIR__ . '/Scene.metal'));
         $this->handle = $this->bridge->pge_metal_create($this->shader, $this->errorBuffer, FFI::sizeof($this->errorBuffer));
         if ($this->handle === null) {
             glDeleteProgram($this->presentProgram);
@@ -144,6 +149,8 @@ final class MetalRenderer implements SceneRenderer
         $this->meshes = new SplObjectStorage();
         $this->shadowCache = null;
         $this->sdfgi = null;
+        $this->rayShadows = null;
+        $this->rayInstances = null;
         glDeleteProgram($this->presentProgram);
         glDeleteVertexArrays(1, $this->presentVao);
     }
@@ -288,6 +295,7 @@ final class MetalRenderer implements SceneRenderer
         $blockerUniforms = pack('f*', $blockerCount, 0, 0, 0,
             ...array_pad($blockerRows, 12 * LocalLightOcclusion::MAX_BLOCKERS, 0.0),
             ...array_pad($blockerMasks, LocalLightOcclusion::MAX_BLOCKERS, 0.0));
+        $raySettings = $this->updateRayShadows($scene, RayShadowScene::view($views), $positions, $colors);
 
         $time = $scene->effectTime ?? $time;
         $postActive = PostProcessing::enabled($lighting, $views);
@@ -339,7 +347,8 @@ final class MetalRenderer implements SceneRenderer
             $viewProjection = $view->matrix;
             [$x, $bottom, $w, $h] = $view->bounds->pixels;
             $uniforms = self::viewUniforms($view, $lighting, $sun, $lightMatrix, $shadowDistance, $lightCount, $lights,
-                $postActive, $perspective ? $this->sdfgi?->bakedOrigin() : null) . $blockerUniforms;
+                $postActive, $perspective ? $this->sdfgi?->bakedOrigin() : null) . $blockerUniforms
+                . pack('f*', ...($perspective ? $raySettings : RayShadowScene::OFF));
             $this->bridge->pge_metal_view($this->handle, $x, $height - $bottom - $h, $w, $h, $uniforms, $time);
             $grid = $scene->showGrid && $view->showGrid;
             if (!$perspective && $grid) {
@@ -392,10 +401,34 @@ final class MetalRenderer implements SceneRenderer
         $face = $cache->nextFace($stamp);
         if ($face !== null) {
             $uniforms = self::viewUniforms($view, $lighting, $sun, $shadow, $shadowDistance, $lightCount, $lights,
-                false, $cache->origin()) . $blockerUniforms;
+                false, $cache->origin()) . $blockerUniforms . pack('f*', ...RayShadowScene::OFF);
             $this->bridge->pge_metal_sdf_bake($this->handle, $uniforms, $face);
             $cache->finishFace();
         }
+    }
+
+    private function updateRayShadows(Scene $scene, ?ViewportProjection $view, array $positions, array $colors): array
+    {
+        if ($view === null || !RayShadowScene::enabled($scene->lighting) || $positions === []) {
+            return RayShadowScene::OFF;
+        }
+        $this->rayShadows ??= new RayShadowScene();
+        [$settings, $meshes, $instances, $version] = $this->rayShadows->update($scene, $view->eye, $positions, $colors);
+        if ($instances === null) {
+            return RayShadowScene::OFF;
+        }
+        foreach ([$meshes, $instances] as $index => $data) {
+            if ($index === 0 ? $this->rayMeshVersion !== $version : $this->rayInstances !== $instances) {
+                $bytes = $data->dump();
+                if (!$this->bridge->pge_metal_ray_upload($this->handle, $index, $bytes, strlen($bytes))) {
+                    $this->textureError = 'Metal could not allocate the ray-traced shadow buffers.';
+                    return RayShadowScene::OFF;
+                }
+            }
+        }
+        $this->rayMeshVersion = $version;
+        $this->rayInstances = $instances;
+        return $settings;
     }
 
     private function drawShadows(array $entities, array $views, Vec3 $sun, float $distance): ?Mat4
