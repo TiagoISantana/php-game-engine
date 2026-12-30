@@ -6,12 +6,15 @@ namespace GameEngine;
 
 use GameEngine\Rendering\FrameProfiler;
 use GameEngine\Rendering\Hud;
+use GameEngine\Rendering\Metal\MetalRenderer;
 use GameEngine\Rendering\Renderer;
+use GameEngine\Rendering\RenderingBackend;
 use GameEngine\Rendering\ViewportBounds;
 use GameEngine\Rendering\ViewportProjection;
 use GameEngine\Scene\Scene;
 use GL\VectorGraphics\VGContext;
 use RuntimeException;
+use Throwable;
 
 final class Engine
 {
@@ -27,6 +30,8 @@ final class Engine
      * @param bool $enableProfiler Enables the F3 frame profiler.
      * @param (callable(): bool)|null $showProfiler Supplies visibility from the editor controls.
      * @param int|(callable(): int) $frameLimit Maximum frames per second. Zero disables the limit.
+     * @param RenderingBackend $renderingBackend Metal is available on macOS.
+     * @param bool $showRendererStatus Adds the active 3D renderer and any Metal fallback reason to the FPS display.
      */
     public function run(
         Scene|callable $scene,
@@ -44,6 +49,8 @@ final class Engine
         bool $enableProfiler = true,
         ?callable $showProfiler = null,
         int|callable $frameLimit = EngineSettings::DEFAULT_FRAME_LIMIT,
+        RenderingBackend $renderingBackend = RenderingBackend::OpenGL,
+        bool $showRendererStatus = false,
     ): void {
         if (!glfwInit()) {
             throw new RuntimeException('GLFW could not be initialized.');
@@ -86,7 +93,16 @@ final class Engine
                     $windowCloseRequested = true;
                 });
             }
-            $renderer = new Renderer();
+            $metal = $metalStartupError = null;
+            if (PHP_OS_FAMILY === 'Darwin' && $renderingBackend === RenderingBackend::Metal) {
+                try {
+                    $metal = new MetalRenderer();
+                } catch (Throwable $error) {
+                    $metalStartupError = 'Metal initialization failed. ' . $error->getMessage();
+                    fwrite(STDERR, 'Metal initialization: ' . $error->getMessage() . PHP_EOL);
+                }
+            }
+            $renderer = $metal ?? new Renderer();
             $hud = new Hud();
             $profiler = new FrameProfiler();
             $overlay = static function (VGContext $context, int $w, int $h) use ($drawOverlay, $profiler): void {
@@ -173,9 +189,17 @@ final class Engine
                         $renderer->drawStats(), iterator_count($activeScene->entities()));
                 }
                 glViewport(0, 0, $framebufferWidth, $framebufferHeight);
-                $status = $renderer->shaderError() ?? $renderer->textureError() ?? $activeScene->status;
                 $fps = $showFps === null || $showFps() ? $fpsLabel : '';
-                $hud->draw($fps, $status, $windowWidth, $windowHeight, $framebufferWidth / $windowWidth, $overlay);
+                $showBackend = $showRendererStatus && $fps !== '';
+                $fallbackReason = $showBackend ? ($metal?->fallbackReason() ?? $metalStartupError) : null;
+                $backend = $showBackend
+                    ? ($metal !== null && $fallbackReason === null ? RenderingBackend::Metal : RenderingBackend::OpenGL)
+                    : null;
+                $shaderError = $metal === null ? $renderer->shaderError() : $metal->shaderError(includeFallback: !$showBackend);
+                $status = $shaderError ?? $renderer->textureError()
+                    ?? (!$showBackend && $metalStartupError !== null ? 'Metal unavailable. OpenGL active.' : $activeScene->status);
+                $hud->draw($fps, $status, $windowWidth, $windowHeight, $framebufferWidth / $windowWidth, $overlay,
+                    $backend, $fallbackReason);
                 glfwSwapBuffers($window);
                 ++$framesSinceSample;
 
@@ -193,7 +217,7 @@ final class Engine
                 $lastLimit = $limit;
             }
         } finally {
-            unset($hud);
+            unset($hud, $renderer, $metal);
             if ($window) {
                 glfwDestroyWindow($window);
             }

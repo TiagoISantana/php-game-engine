@@ -86,6 +86,8 @@ final class Hud
         int $height,
         float $pixelRatio,
         ?callable $drawOverlay = null,
+        ?RenderingBackend $backend = null,
+        ?string $fallbackReason = null,
     ): void {
         $this->context->beginFrame($width, $height, $pixelRatio);
         if ($drawOverlay !== null) {
@@ -94,12 +96,29 @@ final class Hud
             $this->context->restore();
         }
         if ($fps !== '') {
-            self::drawCornerPanel($this->context, [$fps], $width, $height, self::PIXEL_SIZE, right: true, bottom: false);
+            $this->drawFps($fps, $width, $height, $backend, $fallbackReason);
         }
         if ($status !== '') {
             self::drawCornerPanel($this->context, [$status], $width, $height, self::PIXEL_SIZE, right: false, bottom: true);
         }
         $this->context->endFrame();
+    }
+
+    private function drawFps(string $fps, int $width, int $height, ?RenderingBackend $backend, ?string $fallbackReason): void
+    {
+        $pixelSize = $backend === null ? self::PIXEL_SIZE : 2;
+        $label = $backend === null ? $fps : $fps . ' / ' . $backend->label();
+        self::drawCornerPanel($this->context, [$label], $width, $height, $pixelSize, right: true, bottom: false);
+        if ($fallbackReason !== null) {
+            $reason = trim(preg_replace('/\s+/', ' ', $fallbackReason) ?? $fallbackReason);
+            $lines = self::noticeLines($reason, min($width, 424), $pixelSize);
+            if (count($lines) > 4) {
+                $lines = array_slice($lines, 0, 4);
+                $lines[3] = rtrim(substr($lines[3], 0, -3)) . '...';
+            }
+            $offset = 5 * $pixelSize + 2 * self::PADDING + self::LINE_GAP;
+            self::drawCornerPanel($this->context, $lines, $width, $height, $pixelSize, right: true, bottom: false, topOffset: $offset);
+        }
     }
 
     public static function drawSelectedTransform(VGContext $context, Entity $entity, int $width, int $height): void
@@ -138,12 +157,15 @@ final class Hud
     public static function drawEditorNotice(VGContext $context, string $notice, int $width, int $top): void
     {
         $pixelSize = 2;
+        self::drawCornerPanel($context, self::noticeLines($notice, $width, $pixelSize), $width, 0, $pixelSize,
+            right: false, bottom: false, topOffset: $top);
+    }
+
+    /** @return non-empty-list<string> */
+    private static function noticeLines(string $notice, int $width, int $pixelSize): array
+    {
         $characters = max(1, intdiv($width - 2 * (self::MARGIN + self::PADDING) + $pixelSize, 4 * $pixelSize));
-        $lines = explode("\n", wordwrap($notice, $characters, "\n", true));
-        $context->save();
-        $context->translate(0, $top);
-        self::drawCornerPanel($context, $lines, $width, 0, $pixelSize, right: false, bottom: false);
-        $context->restore();
+        return explode("\n", wordwrap($notice, $characters, "\n", true));
     }
 
     /** @param array{int, int, int, int} $color */
@@ -190,12 +212,13 @@ final class Hud
         int $pixelSize,
         bool $right,
         bool $bottom,
+        int $topOffset = 0,
     ): void {
         $panelWidth = self::panelWidth($lines, $pixelSize);
         $lineHeight = 5 * $pixelSize;
         $panelHeight = count($lines) * ($lineHeight + self::LINE_GAP) - self::LINE_GAP + 2 * self::PADDING;
         $left = $right ? $width - self::MARGIN - $panelWidth : self::MARGIN;
-        $top = $bottom ? $height - self::MARGIN - $panelHeight : self::MARGIN;
+        $top = $bottom ? $height - self::MARGIN - $panelHeight : self::MARGIN + $topOffset;
 
         $context->beginPath();
         $context->rect($left, $top, $panelWidth, $panelHeight);

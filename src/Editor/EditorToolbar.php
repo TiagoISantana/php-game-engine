@@ -263,7 +263,7 @@ final class EditorToolbar
         }
 
         if ($this->projectMenuOpen) {
-            foreach (ProjectAction::cases() as $index => $action) {
+            foreach (ProjectAction::available() as $index => $action) {
                 if ($y >= $this->height() && self::contains($this->projectItem($index), $x, $y)
                     && ($action !== ProjectAction::SetGameCamera || $canSetGameCamera)) {
                     $this->closeMenu();
@@ -512,13 +512,13 @@ final class EditorToolbar
 
     private function projectScrollLimit(): int
     {
-        return max(0, $this->height() + 8 + 30 * count(ProjectAction::cases()) - $this->windowHeight);
+        return max(0, $this->height() + 8 + 30 * count(ProjectAction::available()) - $this->windowHeight);
     }
 
     private function drawProjectMenu(VGContext $context, bool $canSetGameCamera): void
     {
         [$left, $top] = $this->projectItem(0);
-        $actions = ProjectAction::cases();
+        $actions = ProjectAction::available();
         self::fillRect($context, [$left - 4, $top - 4, 174, 8 + count($actions) * 30], [35, 40, 49, 255], 5);
         foreach ($actions as $index => $action) {
             $bounds = $this->projectItem($index);

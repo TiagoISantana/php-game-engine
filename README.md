@@ -182,7 +182,7 @@ Scroll the **Lighting** tab to **Screen-space lighting** and **World-space light
 - **SSR** traces reflections across the current viewport. Lower a material's roughness and raise metallic for stronger reflections. **SSR distance** sets the trace length in world units.
 - **SSAO** adds contact shading around corners and between nearby surfaces. **SSAO radius** sets the world-space neighborhood.
 - **SSIL** adds diffuse color from nearby lit surfaces visible to the camera. **SSIL radius** sets its world-space neighborhood.
-- **SDFGI** traces one diffuse bounce through a signed distance field built from nearby scene meshes. It uses material colors, emission, and scene lighting, including surfaces outside the camera view. **SDFGI range** sets the half-width of the camera-centered volume in world units. The 32³ field is rebuilt when its coverage or geometry changes. Skinned meshes, rigid bodies, and nodes in the `no_sdfgi` group receive lighting without contributing geometry to the field.
+- **SDFGI** traces one diffuse bounce through a signed distance field built from nearby scene meshes, including surfaces outside the camera view. Material colors, emission, and scene lighting are cached in directional probes. **SDFGI range** sets the half-width of the camera-centered volume in world units. The 32³ field rebuilds in short slices across frames while the previous field remains visible. On first enable, the effect appears when the initial field is ready. Skinned meshes, rigid bodies, and nodes in the `no_sdfgi` group receive lighting without contributing geometry to the field.
 
 Use **Post-processing** to adjust bloom and vignette. SSR, SSAO, and SSIL work independently in each perspective viewport.
 

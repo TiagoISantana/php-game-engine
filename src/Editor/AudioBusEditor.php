@@ -85,7 +85,8 @@ final class AudioBusEditor
             case 'send':
                 $labels = array_combine(array_keys($buses), array_keys($buses));
                 unset($labels[$name]);
-                $this->dialog = new AnimationChoice('Send ' . $name . ' To', $labels, fn (string $target) => $this->draft->route($name, $target));
+                $this->dialog = new AnimationChoice('Send ' . $name . ' To', $labels,
+                    fn (string $target) => $this->draft->route($name, $target), current: $settings['send']);
                 break;
             case 'mute':
                 $this->draft->mute($name, !$settings['mute']);

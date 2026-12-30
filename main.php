@@ -65,6 +65,8 @@ try {
         startMaximized: true,
         onWindowClose: $editor->requestExit(...),
         frameLimit: $editor->frameLimit(...),
+        renderingBackend: $editor->renderingBackend(),
+        showRendererStatus: true,
     );
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);

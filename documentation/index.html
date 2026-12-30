@@ -272,7 +272,10 @@ if ($crate instanceof MeshInstance3D &amp;&amp; $platform instanceof MeshInstanc
         </div>
         <p>Use <strong>Exit</strong> or the window close button to quit. The editor offers <strong>Save</strong>, <strong>Don't Save</strong>, and <strong>Cancel</strong> for unsaved changes.</p>
         <p>Choose <strong>Project → Interface Font</strong> to use the original pixel font, system sans serif, system monospace, or a custom TTF or OTF file. The editor remembers your choice across projects and launches.</p>
+        <p>Engine and export choice dialogs highlight the current value when they open. Click another row to move the highlight, then click <strong>Apply</strong> or press <kbd>Enter</kbd> to confirm.</p>
         <p>Choose <strong>Project → FPS Limit</strong> to switch between <strong>60 FPS</strong> (default), <strong>120 FPS</strong>, <strong>144 FPS</strong>, and <strong>Uncapped</strong>. The choice takes effect immediately and applies to the editor, Play mode, and the standalone development runtime. Exported games use the 60 FPS default.</p>
+        <p>On macOS 11 or later, choose <strong>Project → Rendering Backend → Metal</strong> and restart the editor. The preference also applies to Play and the standalone development runtime. First use builds the native bridge with Xcode Command Line Tools and PHP FFI. Metal draws the 3D scene and runs SDFGI on the GPU. OpenGL draws the interface, GPU particles, and screen effects. The engine translates compatible GLSL material functions and switches to OpenGL for unsupported shaders. Windows and Linux use OpenGL.</p>
+        <p>The FPS counter shows which renderer drew the scene. If Metal falls back to OpenGL, the reason appears below the counter.</p>
         <details class="example">
           <summary>PHP example · Open your own maximized development window</summary>
           <p>Save as <code>preview.php</code> in the engine root and run it with PHP. <kbd>F11</kbd> restores or maximizes the window and <kbd>Esc</kbd> closes the preview. Use the editor to test its saved-scene workflow and undo history.</p>
@@ -518,13 +521,19 @@ $lighting-&gt;setLightingVolume(
 );
 $lantern-&gt;limitToLightingVolume = true;</code></pre>
         </details>
+        <p>To stop omni and spot lights from shining through solid walls, select a box-shaped wall and add <code>local_light_blocker</code> in <strong>Inspector → Groups</strong>. Use separate wall sections around a doorway so light can still pass through its opening. Metal and OpenGL use the first 24 blockers within range of active lights.</p>
+        <details class="example">
+          <summary>PHP example · Block a lamp with a wall</summary>
+          <pre tabindex="0"><code data-language="php">$wall = $scene-&gt;findNode('Bedroom partition north');
+$wall?-&gt;addToGroup('local_light_blocker');</code></pre>
+        </details>
         <h3 id="indirect-lighting">SSR, SSAO, SSIL, and SDFGI</h3>
         <p>Open <strong>Lighting</strong> and scroll to <strong>Screen-space lighting</strong> or <strong>World-space lighting</strong>. Increase an effect's strength to preview it in perspective. Set the strength to zero to disable it. Save the project to keep your settings for Play and exports.</p>
         <ul>
           <li><strong>Screen-space reflections (SSR).</strong> Reflects visible scene geometry. Use low roughness and higher metallic values on reflective surfaces. <strong>SSR distance</strong> controls how far rays travel in world units.</li>
           <li><strong>Screen-space ambient occlusion (SSAO).</strong> Darkens nearby contacts and creases. <strong>SSAO radius</strong> controls how far the pass looks for occluders.</li>
           <li><strong>Screen-space indirect lighting (SSIL).</strong> Samples nearby visible surfaces for diffuse color bleed. Use <strong>SSIL radius</strong> to set the neighborhood in world units.</li>
-          <li><strong>Signed distance field global illumination (SDFGI).</strong> Traces a diffuse bounce through nearby geometry, including surfaces outside the view. Static mesh triangles, material tint, and emission contribute to a camera-local 32³ field. <strong>SDFGI range</strong> sets the volume's half-width. A smaller range preserves more nearby detail. Skinned meshes, rigid bodies, and nodes in the <code>no_sdfgi</code> group receive the effect without contributing triangles.</li>
+          <li><strong>Signed distance field global illumination (SDFGI).</strong> Traces a diffuse bounce through nearby geometry, including surfaces outside the view. Static mesh triangles, material tint, and emission contribute to a camera-local 32³ field. Metal and OpenGL build the field in short CPU slices and bake one probe direction per frame. The last completed probe volume stays visible until its replacement is ready. Directional probes refresh when scene lighting changes. <strong>SDFGI range</strong> sets the volume's half-width. A smaller range preserves more nearby detail. Skinned meshes, rigid bodies, and nodes in the <code>no_sdfgi</code> group receive the effect without contributing triangles.</li>
         </ul>
         <details class="example">
           <summary>PHP example · Enable all four effects in a scene</summary>
@@ -1306,6 +1315,7 @@ php runtime.php "../My Game"</code></pre>
         <p>The build bundles the engine and its PHP dependencies in <code>engine.phar</code> and packages the game separately alongside it. Export minifies PHP where safe. PHPDoc, license notices, and literal text are preserved. Source that uses <code>__LINE__</code> or <code>__halt_compiler()</code> keeps its original bytes.</p>
         <h3 id="export-macos">macOS</h3>
         <p>Build on macOS with PHP-GLFW, PHP Phar, and the Xcode Command Line Tools. Choose ICNS, PNG, or JPEG artwork. PNG and JPEG are center-cropped and converted to ICNS.</p>
+        <p>Set <strong>Rendering Backend</strong> in the macOS export dialog to select the renderer that the app will launch with. A Metal export includes the compiled bridge in <code>Contents/Resources/bin</code> and starts without a compiler on the player's Mac.</p>
         <p>Double-click the finished <code>.app</code> in Finder. <strong>Show Package Contents</strong> reveals <code>Contents/Resources/bin</code> with <code>launch.sh</code>, <code>engine.phar</code>, <code>game.tar.gz</code>, <code>php-runtime.tar.gz</code>, and any custom <code>AppIcon.icns</code>. Move or distribute the whole bundle. The bundled binaries determine the supported CPU architecture and macOS version.</p>
         <details class="example">
           <summary>Shell example · Build and open a macOS app</summary>

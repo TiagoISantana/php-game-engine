@@ -7,6 +7,8 @@ namespace GameEngine\Project;
 use FilesystemIterator;
 use GameEngine\Audio\AudioBuses;
 use GameEngine\Gameplay\InputMap;
+use GameEngine\Rendering\Metal\MetalLibrary;
+use GameEngine\Rendering\RenderingBackend;
 use GameEngine\Scene\Scene;
 use RuntimeException;
 use UnexpectedValueException;
@@ -94,10 +96,15 @@ final class ProjectBuild
                 $runtime = $files . '/runtime';
                 self::makeDirectory($runtime);
                 $modules = MacPhpRuntime::install($runtime);
-                self::packEngine($engineFiles, $bin . '/' . self::ENGINE, MacPhpRuntime::arguments($runtime, $modules), 'runtime.php');
+                $php = MacPhpRuntime::arguments($runtime, $modules);
+                if ($options->renderingBackend === RenderingBackend::Metal) {
+                    BuildCommand::run([...$php, '-r', 'if (!class_exists(FFI::class)) { fwrite(STDERR, "Metal builds need PHP FFI.\n"); exit(1); }']);
+                    MetalLibrary::build($bin . '/' . MetalLibrary::FILE_NAME);
+                }
+                self::packEngine($engineFiles, $bin . '/' . self::ENGINE, $php, 'runtime.php');
                 self::packFiles($files, 'game', $bin . '/' . self::GAME);
                 self::packFiles($files, 'runtime', $bin . '/' . self::RUNTIME);
-                self::writeLauncher($bin, $buildId, $project->name(), $modules, $options->name);
+                self::writeLauncher($bin, $buildId, $project->name(), $modules, $options);
                 self::writeAppBundle($build, $title, $buildId, $icon !== null, $engine . '/templates/macos-launcher.m');
             } else {
                 $runtime = $bin . '/runtime';
@@ -414,7 +421,7 @@ final class ProjectBuild
     }
 
     /** @param list<string> $modules */
-    private static function writeLauncher(string $directory, string $buildId, string $projectName, array $modules, ?string $title): void
+    private static function writeLauncher(string $directory, string $buildId, string $projectName, array $modules, ExportOptions $options): void
     {
         $publish = <<<'PHP'
             if (!@rename($argv[1], $argv[2]) && !is_executable($argv[2] . '/runtime/php')) {
@@ -448,8 +455,9 @@ final class ProjectBuild
         foreach ($modules as $module) {
             $lines[] = 'set -- "$@" -d "extension=$data/runtime/' . $module . '"';
         }
-        $windowTitle = $title === null ? '' : ' ' . self::shellQuote($title);
-        $lines[] = 'exec "$data/runtime/php" "$@" "$bundle/' . self::ENGINE . '" --exported "$project"' . $windowTitle;
+        $windowTitle = $options->name === null ? '' : ' ' . self::shellQuote($options->name);
+        $renderer = $options->renderingBackend === RenderingBackend::Metal ? ' --metal' : '';
+        $lines[] = 'exec "$data/runtime/php" "$@" "$bundle/' . self::ENGINE . '" --exported' . $renderer . ' "$project"' . $windowTitle;
         $contents = implode("\n", $lines) . "\n";
         $path = $directory . '/' . self::LAUNCHER;
         if (@file_put_contents($path, $contents) !== strlen($contents) || !@chmod($path, 0755)) {

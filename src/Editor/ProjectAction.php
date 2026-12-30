@@ -14,6 +14,7 @@ enum ProjectAction: string
     case InputMap = 'Input Map';
     case InterfaceFont = 'Interface Font';
     case FrameLimit = 'FPS Limit';
+    case RenderingBackend = 'Rendering Backend';
     case SetStartScene = 'Set Start Scene';
     case SetGameCamera = 'Set Game Camera';
     case EditGameScript = 'Edit game.php';
@@ -28,4 +29,11 @@ enum ProjectAction: string
     case Undo = 'Undo';
     case Redo = 'Redo';
     case Profiler = 'Toggle Frame Profiler';
+
+    /** @return list<self> */
+    public static function available(): array
+    {
+        return PHP_OS_FAMILY === 'Darwin' ? self::cases()
+            : array_values(array_filter(self::cases(), static fn (self $action): bool => $action !== self::RenderingBackend));
+    }
 }

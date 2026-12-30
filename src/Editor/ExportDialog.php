@@ -14,6 +14,7 @@ use GameEngine\Project\PortableAppIcon;
 use GameEngine\Project\PortablePhpRuntime;
 use GameEngine\Project\Project;
 use GameEngine\Project\ProjectBuild;
+use GameEngine\Rendering\RenderingBackend;
 use GL\VectorGraphics\VGContext;
 use RuntimeException;
 
@@ -25,13 +26,19 @@ final class ExportDialog
     private ?string $destinationFolder = null;
     private bool $exported = false;
 
-    /** @param array<string, ExportOptions> $options @param Closure(string, ExportPlatform, array): void $export */
+    /**
+     * @param array<string, ExportOptions> $options
+     * @param Closure(string, ExportPlatform, array): void $export
+     * @param (Closure(ExportPlatform, array<string, ExportOptions>): void)|null $rememberSettings
+     */
     public function __construct(
         private readonly Project $project,
         private array $options,
         private readonly Closure $export,
+        ?ExportPlatform $platform = null,
+        private readonly ?Closure $rememberSettings = null,
     ) {
-        $this->platform = ExportPlatform::host();
+        $this->platform = $platform ?? ExportPlatform::host();
     }
 
     public function update(Input $input, int $width, int $height): bool
@@ -63,6 +70,7 @@ final class ExportDialog
                         'icon' => $this->chooseIcon(),
                         'default' => $this->setIcon(null),
                         'runtime' => $this->chooseRuntime(),
+                        'renderer' => $this->chooseRenderer(),
                         'export' => $this->chooseDestination(),
                     };
                 } catch (RuntimeException $error) {
@@ -103,8 +111,12 @@ final class ExportDialog
             $labels[$platform->value] = $platform->label();
         }
         $this->dialog = new AnimationChoice('Choose Export Platform', $labels, function (string $platform): void {
-            $this->platform = ExportPlatform::from($platform);
-        });
+            $next = ExportPlatform::from($platform);
+            if ($next !== $this->platform) {
+                $this->rememberSettings?->__invoke($next, $this->options);
+                $this->platform = $next;
+            }
+        }, current: $this->platform->value, confirm: true);
     }
 
     private function editName(): void
@@ -112,7 +124,8 @@ final class ExportDialog
         $this->dialog = new TextDialog('App Name', 'Leave blank to use the project name', 'Apply',
             function (string $name): void {
                 $options = $this->settings();
-                $this->options[$this->platform->value] = new ExportOptions($name, $options->iconPath, $options->runtimePath, $this->platform);
+                $this->setOptions(new ExportOptions($name, $options->iconPath, $options->runtimePath,
+                    $this->platform, $options->renderingBackend));
             }, path: $this->appName(), placeholder: 'Use project name', errorTitle: 'Export Error');
     }
 
@@ -157,7 +170,21 @@ final class ExportDialog
     private function setIcon(?string $icon): void
     {
         $options = $this->settings();
-        $this->options[$this->platform->value] = new ExportOptions($options->name, $icon, $options->runtimePath, $this->platform);
+        $this->setOptions(new ExportOptions($options->name, $icon, $options->runtimePath,
+            $this->platform, $options->renderingBackend));
+    }
+
+    private function chooseRenderer(): void
+    {
+        $options = $this->settings();
+        $choices = [];
+        foreach (RenderingBackend::cases() as $backend) {
+            $choices[$backend->value] = $backend->label();
+        }
+        $this->dialog = new AnimationChoice('macOS Rendering Backend', $choices, function (string $value) use ($options): void {
+            $this->setOptions(new ExportOptions($options->name, $options->iconPath, $options->runtimePath,
+                $this->platform, RenderingBackend::from($value)));
+        }, current: $options->renderingBackend->value, confirm: true);
     }
 
     private function chooseRuntime(): void
@@ -166,7 +193,7 @@ final class ExportDialog
         $apply = function (string $folder) use ($options): void {
             $absolute = AssetPath::absolute($folder, $this->project->directory);
             $runtime = PortablePhpRuntime::directory($absolute, $this->platform);
-            $this->options[$this->platform->value] = new ExportOptions($options->name, $options->iconPath, $runtime, $this->platform);
+            $this->setOptions(new ExportOptions($options->name, $options->iconPath, $runtime, $this->platform));
         };
         $notice = '';
         if (MacFilePicker::isAvailable()) {
@@ -246,11 +273,21 @@ final class ExportDialog
         return $this->options[$this->platform->value] ?? new ExportOptions();
     }
 
+    private function setOptions(ExportOptions $next): void
+    {
+        if ($next != $this->settings()) {
+            $options = $this->options;
+            $options[$this->platform->value] = $next;
+            $this->rememberSettings?->__invoke($this->platform, $options);
+            $this->options = $options;
+        }
+    }
+
     /** @return array{int, int, int, int} */
     private function panel(int $width, int $height): array
     {
         $w = min(520, max(1, $width - 24));
-        $h = $this->platform === ExportPlatform::MacOS ? 260 : 314;
+        $h = $this->platform === ExportPlatform::MacOS ? 291 : 314;
         return [intdiv($width - $w, 2), max(0, intdiv($height - $h, 2)), $w, $h];
     }
 
@@ -267,6 +304,9 @@ final class ExportDialog
         ];
         if ($this->platform !== ExportPlatform::MacOS) {
             $buttons['runtime'] = [[$left + 14, $top + 197, 175, 26], 'Choose PHP Runtime', false, true];
+        } else {
+            $buttons['renderer'] = [[$left + 14, $top + 197, $width - 28, 26],
+                'Rendering Backend  ' . $this->settings()->renderingBackend->label(), false, true];
         }
         return $buttons;
     }

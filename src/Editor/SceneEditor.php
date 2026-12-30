@@ -29,6 +29,7 @@ use GameEngine\Project\ProjectBuild;
 use GameEngine\Project\ProjectFileImporter;
 use GameEngine\Project\ProjectRuntime;
 use GameEngine\Rendering\Hud;
+use GameEngine\Rendering\RenderingBackend;
 use GameEngine\Rendering\TextureImage;
 use GameEngine\Rendering\ViewportBounds;
 use GameEngine\Rendering\ViewportKind;
@@ -489,6 +490,8 @@ final class SceneEditor
             $this->editInterfaceFont();
         } elseif ($action === ProjectAction::FrameLimit) {
             $this->editFrameLimit();
+        } elseif ($action === ProjectAction::RenderingBackend) {
+            $this->editRenderingBackend();
         } elseif ($action === ProjectAction::Undo) {
             $this->undoEdit();
         } elseif ($action === ProjectAction::Redo) {
@@ -510,20 +513,31 @@ final class SceneEditor
     {
         $choices = [];
         foreach (EngineSettings::FRAME_LIMITS as $limit) {
-            $label = $limit === 0 ? 'Uncapped' : $limit . ' FPS';
-            $choices[$limit] = $label . ($limit === $this->frameLimit() ? ' / Current' : '');
+            $choices[$limit] = $limit === 0 ? 'Uncapped' : $limit . ' FPS';
         }
         $this->pathDialog = new AnimationChoice('FPS Limit', $choices,
-            fn (string $limit) => $this->engineSettings->setFrameLimit((int) $limit));
+            fn (string $limit) => $this->engineSettings->setFrameLimit((int) $limit), current: $this->frameLimit(), confirm: true);
+    }
+
+    private function editRenderingBackend(): void
+    {
+        $choices = [];
+        foreach (RenderingBackend::cases() as $backend) {
+            $choices[$backend->value] = $backend->label();
+        }
+        $this->pathDialog = new AnimationChoice('Rendering Backend / Restart Required', $choices, function (string $value): void {
+            $backend = RenderingBackend::from($value);
+            if ($backend !== $this->renderingBackend()) {
+                $this->engineSettings->setRenderingBackend($backend);
+                $this->notice = 'Restart the engine to use ' . $backend->label() . '.';
+            }
+        }, current: $this->renderingBackend()->value, confirm: true);
     }
 
     private function editInterfaceFont(): void
     {
         $current = $this->interfaceFont->choice();
         $choices = ['pixel' => 'Original Pixel Font', 'system' => 'System Sans Serif', 'mono' => 'System Monospace'];
-        if (isset($choices[$current])) {
-            $choices[$current] .= ' / Current';
-        }
         $custom = !isset($choices[$current]);
         $choices['file'] = $custom ? 'Custom Font / ' . basename($current) : 'Choose Custom Font...';
         $this->pathDialog = new AnimationChoice('Editor Interface Font', $choices, function (string $choice) use ($custom, $current): void {
@@ -546,7 +560,7 @@ final class SceneEditor
             }
             $this->pathDialog = new TextDialog('Custom Interface Font', 'Path to a TTF or OTF font', 'Apply',
                 $this->interfaceFont->apply(...), path: $path, notice: $notice, errorTitle: 'Interface Font Error');
-        });
+        }, current: $custom ? 'file' : $current, confirm: true);
     }
 
     private function editGravity(): void
@@ -748,7 +762,17 @@ final class SceneEditor
             $this->notice = 'Open or create a project to export a build.';
             return;
         }
-        $this->pathDialog = new ExportDialog($this->project, $this->exportOptions, $this->exportBuild(...));
+        $this->pathDialog = new ExportDialog($this->project, $this->exportOptions, $this->exportBuild(...),
+            $this->engineSettings->exportPlatform(),
+            function (ExportPlatform $platform, array $settings): void {
+                if ($platform !== $this->engineSettings->exportPlatform()) {
+                    $this->engineSettings->setExportPlatform($platform);
+                }
+                if ($settings != $this->exportOptions) {
+                    $this->exportOptions = $settings;
+                    $this->markDirty();
+                }
+            });
     }
 
     /** @param array<string, ExportOptions> $settings */
@@ -951,6 +975,11 @@ final class SceneEditor
         return $this->engineSettings->frameLimit();
     }
 
+    public function renderingBackend(): RenderingBackend
+    {
+        return $this->engineSettings->renderingBackend();
+    }
+
     private function addCamera(?Entity $parent = null): void
     {
         $this->finishPointerGesture();
@@ -1002,7 +1031,7 @@ final class SceneEditor
                     static fn () => $camera->viewEffect = $after,
                 ));
             }
-        });
+        }, current: $camera->viewEffect->value);
     }
 
     private function createScene(): void
@@ -1503,7 +1532,7 @@ final class SceneEditor
                 'lod' => $this->editLods($node),
                 'style' => $this->pathDialog = new AnimationChoice('Choose Particle Style',
                     ['point' => 'Point', 'flame' => 'Flame', 'ember' => 'Ember'],
-                    fn (string $style) => $this->changeToolProperty($node, 'style', ParticleStyle::from($style))),
+                    fn (string $style) => $this->changeToolProperty($node, 'style', ParticleStyle::from($style)), current: $node->style->value),
                 'color' => $this->editParticleColor($node),
                 'fov' => $this->pathDialog = AnimationUi::numericField('Field of View', 'Vertical angle in degrees', $node->fieldOfView,
                     function (float $value) use ($node): void {
@@ -1899,7 +1928,7 @@ final class SceneEditor
             case 'bus':
                 $names = array_keys($this->audioBuses->definition());
                 $this->pathDialog = new AnimationChoice('Choose Audio Bus', array_combine($names, $names),
-                    fn (string $bus) => $this->setAudioProperty($node, 'bus', $bus));
+                    fn (string $bus) => $this->setAudioProperty($node, 'bus', $bus), current: $node->bus);
                 break;
             case 'autoplay':
             case 'loop':

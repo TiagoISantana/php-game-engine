@@ -4,70 +4,90 @@ declare(strict_types=1);
 
 namespace GameEngine\Rendering;
 
-use GameEngine\Physics\TriangleMesh;
 use GameEngine\Scene\Bounds3D;
-use GameEngine\Scene\Entity;
+use GameEngine\Scene\Mesh;
+use Generator;
 use GL\Buffer\FloatBuffer;
+use GL\Math\Mat4;
 use GL\Math\Vec3;
+use GL\Math\Vec4;
 
 /** @internal Builds a signed distance field from conservative triangle voxels. */
 final class SignedDistanceField
 {
     public const SIZE = 32;
     private const COUNT = self::SIZE ** 3;
+    private const TRIANGLE_STRIDE = 3 * Mesh::COMPONENTS_PER_VERTEX;
 
     private function __construct(public readonly FloatBuffer $distanceAndAlbedo, public readonly FloatBuffer $normalAndEmission)
     {
     }
 
-    /** @param iterable<Entity> $solids */
-    public static function build(iterable $solids, Bounds3D $bounds, float $cellSize): ?self
+    /**
+     * @param list<array{Mesh, Mat4, list<float>, float}> $solids Geometry and transforms captured for this build.
+     * @return Generator<int, null, mixed, ?self>
+     */
+    public static function build(iterable $solids, Bounds3D $bounds, float $cellSize): Generator
     {
         $surfaces = [];
-        foreach ($solids as $node) {
-            $inverse = $node->inverseModelMatrix();
-            if ($inverse === null) {
-                continue;
-            }
-            $mesh = $node->mesh;
-            $material = $node->material;
-            $albedo = $material?->albedo ?? array_slice($mesh->vertices, 3, 3);
+        $scale = 1.0 / $cellSize;
+        $grid = new Mat4();
+        $grid->scale(new Vec3($scale, $scale, $scale));
+        $grid->translate(new Vec3(-$bounds->minimum->x, -$bounds->minimum->y, -$bounds->minimum->z));
+        foreach ($solids as [$mesh, $model, $albedo, $emission]) {
             $albedo = array_map(static fn (float $value): float => max(0.0, min(1.0, $value)) ** 2.2, $albedo);
-            $emission = $material?->emission ?? 0.0;
-            foreach (TriangleMesh::forMesh($mesh)->triangles($bounds->transformed($inverse), $node->modelMatrix()) as [$a, $b, $c]) {
-                self::voxelize(
-                    ($a - $bounds->minimum) / $cellSize,
-                    ($b - $bounds->minimum) / $cellSize,
-                    ($c - $bounds->minimum) / $cellSize,
-                    $albedo, $emission, $surfaces,
-                );
+            $toGrid = $grid * $model;
+            $vertices = $mesh->vertices;
+            $count = count($vertices);
+            for ($i = 0; $i < $count; $i += self::TRIANGLE_STRIDE) {
+                $a = self::vertex($vertices, $i, $toGrid);
+                $b = self::vertex($vertices, $i + Mesh::COMPONENTS_PER_VERTEX, $toGrid);
+                $c = self::vertex($vertices, $i + 2 * Mesh::COMPONENTS_PER_VERTEX, $toGrid);
+                yield from self::voxelize($a, $b, $c, $albedo, $emission, $surfaces);
+                if ($i % (16 * self::TRIANGLE_STRIDE) === 0) {
+                    yield;
+                }
             }
+            yield;
         }
         if ($surfaces === []) {
             return null;
         }
 
-        [$outside, $closest] = self::distanceTransform($surfaces, true);
-        [$inside] = self::distanceTransform($surfaces, false);
+        [$outside, $closest] = yield from self::distanceTransform($surfaces, true);
+        [$inside] = yield from self::distanceTransform($surfaces, false);
         $distanceAndAlbedo = new FloatBuffer();
         $normalAndEmission = new FloatBuffer();
         for ($i = 0; $i < self::COUNT; ++$i) {
             [$r, $g, $b, $nx, $ny, $nz, $emission] = $surfaces[$closest[$i]];
             // The zero crossing lies between the occupied and empty cell centers.
             $distance = isset($surfaces[$i]) ? 0.5 - sqrt(min($inside[$i], self::COUNT)) : sqrt($outside[$i]) - 0.5;
-            foreach ([$r, $g, $b, $distance] as $value) {
-                $distanceAndAlbedo->push($value);
-            }
-            foreach ([$nx, $ny, $nz, $emission] as $value) {
-                $normalAndEmission->push($value);
+            $distanceAndAlbedo->pushArray([$r, $g, $b, $distance]);
+            $normalAndEmission->pushArray([$nx, $ny, $nz, $emission]);
+            if (($i & 255) === 255) {
+                yield;
             }
         }
         return new self($distanceAndAlbedo, $normalAndEmission);
     }
 
-    /** @param array<int, list<float>> $surfaces */
-    private static function voxelize(Vec3 $a, Vec3 $b, Vec3 $c, array $albedo, float $emission, array &$surfaces): void
+    private static function vertex(array $vertices, int $offset, Mat4 $matrix): Vec3
     {
+        $point = $matrix * new Vec4($vertices[$offset], $vertices[$offset + 1], $vertices[$offset + 2], 1.0);
+        return new Vec3($point->x, $point->y, $point->z);
+    }
+
+    /** @param array<int, list<float>> $surfaces */
+    private static function voxelize(Vec3 $a, Vec3 $b, Vec3 $c, array $albedo, float $emission, array &$surfaces): Generator
+    {
+        $first = $last = [];
+        foreach (Bounds3D::AXES as $axis) {
+            $first[] = (int) max(0, floor(min($a->{$axis}, $b->{$axis}, $c->{$axis}) - 1e-5));
+            $last[] = (int) min(self::SIZE - 1, floor(max($a->{$axis}, $b->{$axis}, $c->{$axis}) + 1e-5));
+        }
+        if ($first[0] > $last[0] || $first[1] > $last[1] || $first[2] > $last[2]) {
+            return;
+        }
         $ab = $b - $a;
         $ac = $c - $a;
         $normal = Vec3::cross($ab, $ac);
@@ -76,12 +96,9 @@ final class SignedDistanceField
             return;
         }
         $normal = $normal / $length;
-        $first = $last = [];
-        foreach (Bounds3D::AXES as $axis) {
-            $first[] = (int) max(0, floor(min($a->{$axis}, $b->{$axis}, $c->{$axis}) - 1e-5));
-            $last[] = (int) min(self::SIZE - 1, floor(max($a->{$axis}, $b->{$axis}, $c->{$axis}) + 1e-5));
-        }
-        if ($first[0] > $last[0] || $first[1] > $last[1] || $first[2] > $last[2]) {
+        $surface = [...$albedo, $normal->x, $normal->y, $normal->z, $emission];
+        if ($first === $last) {
+            $surfaces[($first[2] * self::SIZE + $first[1]) * self::SIZE + $first[0]] = $surface;
             return;
         }
 
@@ -99,9 +116,11 @@ final class SignedDistanceField
             $r = Vec3::dot($c, $axis);
             $limits[] = [$axis->x, $axis->y, $axis->z, min($p, $q, $r) - $padding, max($p, $q, $r) + $padding];
         }
-        $surface = [...$albedo, $normal->x, $normal->y, $normal->z, $emission];
         for ($z = $first[2]; $z <= $last[2]; ++$z) {
             for ($y = $first[1]; $y <= $last[1]; ++$y) {
+                if (($y - $first[1]) % 4 === 0 && ($y !== $first[1] || $z !== $first[2])) {
+                    yield;
+                }
                 $row = ($z * self::SIZE + $y) * self::SIZE;
                 for ($x = $first[0]; $x <= $last[0]; ++$x) {
                     foreach ($limits as [$u, $v, $w, $min, $max]) {
@@ -116,21 +135,28 @@ final class SignedDistanceField
         }
     }
 
-    /** @return array{list<float>, list<int>} Squared distances to the closest seed and its cell index. */
-    private static function distanceTransform(array $surfaces, bool $occupied): array
+    /** @return Generator<int, null, mixed, array{list<float>, list<int>}> Squared distances and closest seed indices. */
+    private static function distanceTransform(array $surfaces, bool $occupied): Generator
     {
         $distances = $sources = [];
         for ($i = 0; $i < self::COUNT; ++$i) {
             $seed = isset($surfaces[$i]) === $occupied;
             $distances[] = $seed ? 0.0 : INF;
             $sources[] = $seed ? $i : -1;
+            if (($i & 511) === 511) {
+                yield;
+            }
         }
         // Each axis transforms a line using the lower envelope of squared-distance parabolas.
         foreach ([1, self::SIZE, self::SIZE ** 2] as $stride) {
             $nextDistances = array_fill(0, self::COUNT, INF);
             $nextSources = array_fill(0, self::COUNT, -1);
+            $lines = 0;
             for ($block = 0; $block < self::COUNT; $block += self::SIZE * $stride) {
                 for ($offset = 0; $offset < $stride; ++$offset) {
+                    if (++$lines % 16 === 0) {
+                        yield;
+                    }
                     $base = $block + $offset;
                     $sites = $starts = [];
                     $last = -1;

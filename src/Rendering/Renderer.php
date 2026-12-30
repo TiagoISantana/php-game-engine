@@ -25,7 +25,7 @@ use RuntimeException;
 use SplObjectStorage;
 
 /** @internal Renders a scene inside the active OpenGL context. */
-final class Renderer
+final class Renderer implements SceneRenderer
 {
     public const SURFACE_TEMPLATE = <<<'GLSL'
         vec3 surface(vec3 albedo, vec3 world, vec3 normal, float time) {
@@ -71,7 +71,8 @@ final class Renderer
         'lightingEnabled', 'shadowEnabled', 'shadowMap', 'lightViewProjection', 'sunDirection', 'sunLight',
         'skyLight', 'groundLight', 'shadowStrength', 'shadowSoftness', 'shadowDistance', 'specular', 'exposure', 'eyePosition',
         'sceneLightCount', 'sceneLightPositions[0]', 'sceneLightDirections[0]', 'sceneLightColors[0]',
-        'lightingVolumeMin', 'lightingVolumeMax', 'sdfField', 'sdfSurface', 'sdfOriginCell', 'sdfgiStrength',
+        'lightingVolumeMin', 'lightingVolumeMax', 'sdfIrradiance', 'sdfOriginCell', 'sdfgiStrength',
+        'lightBlockerCount', 'lightBlockerRows[0]', 'lightBlockerMasks[0]',
     ];
     private const VIEW_RAY_VERTEX_SHADER = <<<'GLSL'
         uniform mat4 viewProjection;
@@ -113,7 +114,8 @@ final class Renderer
             return pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
         }
         GLSL;
-    private const LIGHTING_SHADER = self::TONE_MAPPING_SHADER . "\n#define MAX_SCENE_LIGHTS " . self::MAX_SCENE_LIGHTS . "\n" . <<<'GLSL'
+    private const LIGHTING_SHADER = self::TONE_MAPPING_SHADER . "\n#define MAX_SCENE_LIGHTS " . self::MAX_SCENE_LIGHTS
+        . "\n#define MAX_LIGHT_BLOCKERS " . LocalLightOcclusion::MAX_BLOCKERS . "\n" . <<<'GLSL'
         uniform bool lightingEnabled;
         uniform bool shadowEnabled;
         uniform sampler2DShadow shadowMap;
@@ -134,10 +136,30 @@ final class Renderer
         uniform vec4 sceneLightColors[MAX_SCENE_LIGHTS];
         uniform vec4 lightingVolumeMin;
         uniform vec4 lightingVolumeMax;
+        uniform int lightBlockerCount;
+        uniform vec4 lightBlockerRows[MAX_LIGHT_BLOCKERS * 3];
+        uniform float lightBlockerMasks[MAX_LIGHT_BLOCKERS];
 
         bool insideLightingVolume(vec3 world) {
             return lightingVolumeMin.w > 0.0 && all(greaterThanEqual(world, lightingVolumeMin.xyz))
                 && all(lessThanEqual(world, lightingVolumeMax.xyz));
+        }
+
+        bool localLightBlocked(vec3 start, vec3 end, int light) {
+            uint bit = 1u << uint(light);
+            for (int i = 0; i < lightBlockerCount; ++i) {
+                if ((uint(lightBlockerMasks[i]) & bit) == 0u) continue;
+                vec4 x = lightBlockerRows[i * 3];
+                vec4 y = lightBlockerRows[i * 3 + 1];
+                vec4 z = lightBlockerRows[i * 3 + 2];
+                vec3 origin = vec3(dot(x, vec4(start, 1)), dot(y, vec4(start, 1)), dot(z, vec4(start, 1)));
+                vec3 delta = vec3(dot(x.xyz, end - start), dot(y.xyz, end - start), dot(z.xyz, end - start));
+                vec3 inverse = mix(vec3(-1), vec3(1), step(vec3(0), delta)) / max(abs(delta), vec3(0.000001));
+                vec3 a = (-1.0 - origin) * inverse, b = (1.0 - origin) * inverse;
+                vec3 entry = min(a, b), exit = max(a, b);
+                if (max(0.0, max(entry.x, max(entry.y, entry.z))) < min(1.0, min(exit.x, min(exit.y, exit.z)))) return true;
+            }
+            return false;
         }
 
         vec3 shadeSceneLights(vec3 world, vec3 normal, vec3 view, vec3 albedo, vec3 specularColor, float exponent, bool indoors) {
@@ -175,6 +197,10 @@ final class Renderer
                 if (diffuse <= 0.0 || attenuation <= 0.0) {
                     continue;
                 }
+                if (lightBlockerCount > 0 && kind > 0.0
+                    && localLightBlocked(world + towardLight * min(0.008, length(position.xyz - world) * 0.5), position.xyz, i)) {
+                    continue;
+                }
                 vec3 halfway = towardLight + view;
                 halfway /= max(length(halfway), 0.0001);
                 float glint = pow(max(dot(normal, halfway), 0.0), exponent);
@@ -183,7 +209,7 @@ final class Renderer
             return light;
         }
 
-        float sunlightVisibility(vec3 world, float diffuse) {
+        float sunlightVisibility(vec3 world, float diffuse, bool soft) {
             if (!shadowEnabled || diffuse <= 0.0) {
                 return 1.0;
             }
@@ -202,7 +228,7 @@ final class Renderer
             }
             uv.z -= mix(0.00022, 0.00006, diffuse);
 
-            if (shadowSoftness <= 0.0) {
+            if (!soft || shadowSoftness <= 0.0) {
                 return mix(1.0, texture(shadowMap, uv), strength);
             }
             vec2 spacing = (shadowSoftness * 4.0) / vec2(textureSize(shadowMap, 0));
@@ -213,6 +239,10 @@ final class Renderer
                 }
             }
             return mix(1.0, visibility / 9.0, strength);
+        }
+
+        float sunlightVisibility(vec3 world, float diffuse) {
+            return sunlightVisibility(world, diffuse, true);
         }
 
         GLSL . SdfGlobalIllumination::SHADER . <<<'GLSL'
@@ -307,6 +337,8 @@ final class Renderer
     private ?string $textureError = null;
     private ?PostProcessing $postProcessing = null;
     private ?SdfGlobalIllumination $sdfgi = null;
+    /** @var array{int, ?FloatBuffer, ?FloatBuffer} */
+    private array $lightBlockers = [0, null, null];
     private ?ParticlePass $particlePass = null;
     private ?int $viewportVertexArray = null;
     private ?int $skyProgram = null;
@@ -403,6 +435,7 @@ final class Renderer
         $activeMeshes = [];
         $activeShaders = [];
         $activeTextures = [];
+        $blockers = [];
         foreach ($scene->entities() as $entity) {
             if ($entity instanceof GPUParticles3D && $entity->amount > 0) {
                 $emitters[] = $entity;
@@ -424,6 +457,9 @@ final class Renderer
             $mesh = $entity->mesh;
             if ($mesh === null) {
                 continue;
+            }
+            if ($entity->isInGroup(LocalLightOcclusion::GROUP)) {
+                $blockers[] = $entity;
             }
             $skin = $entity instanceof SkinnedMesh3D ? $entity->skin : null;
             $geometry = $this->retainGeometry($mesh, $skin, $activeMeshes);
@@ -493,20 +529,24 @@ final class Renderer
         glBindTexture(GL_TEXTURE_2D, $this->shadowTexture);
         glActiveTexture(GL_TEXTURE0);
         $this->updateSkyImages($lighting?->enabled ? $lighting : null);
-        $sdfView = null;
-        if ($lighting?->enabled && $lighting->sdfgiStrength > 0.0) {
-            foreach ($views as $view) {
-                if ($view->kind === ViewportKind::Perspective) {
-                    $sdfView = $view;
-                    break;
-                }
-            }
-        }
+        $lights = $colors === [] ? null
+            : [intdiv(count($colors), 4), new FloatBuffer($positions), new FloatBuffer($directions), new FloatBuffer($colors)];
+        [$blockerCount, $blockerRows, $blockerMasks] = LocalLightOcclusion::build($blockers, $positions, $colors);
+        $this->lightBlockers = [$blockerCount, $blockerCount > 0 ? new FloatBuffer($blockerRows) : null,
+            $blockerCount > 0 ? new FloatBuffer($blockerMasks) : null];
+        $sdfView = SdfProbeCache::view($views, $lighting);
         if ($sdfView === null) {
             $this->sdfgi?->clear();
         } else {
             $this->sdfgi ??= new SdfGlobalIllumination();
             $this->sdfgi->update($scene, $sdfView->eye, $lighting->sdfgiRange);
+            $stamp = SdfProbeCache::lightingStamp($lighting, $direction, $lightMatrix !== null,
+                [$positions, $directions, $colors, $blockerRows, $blockerMasks]);
+            if ($this->sdfgi->bake(self::LIGHTING_SHADER, $stamp, fn (int $program) =>
+                $this->setLighting($program, $lighting, $sdfView->eye, $direction, $lightMatrix, $lights, $shadowDistance))) {
+                ++$this->drawCalls;
+                ++$this->triangles;
+            }
             $this->sdfgi->bind();
         }
         $postActive = $width > 0 && $height > 0 && PostProcessing::enabled($lighting, $views);
@@ -528,8 +568,6 @@ final class Renderer
         // The editor views occupy disjoint rectangles and share one cleared framebuffer.
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
-        $lights = $colors === [] ? null
-            : [intdiv(count($colors), 4), new FloatBuffer($positions), new FloatBuffer($directions), new FloatBuffer($colors)];
         $particleLightingVolume = $lighting?->enabled || $lights !== null ? $lightingVolume : null;
         foreach ($views as $view) {
             $this->drawView($scene, $view, $direction, $lightMatrix, $draws, $time, $postActive, $lights, $shadowDistance);
@@ -950,6 +988,12 @@ final class Renderer
         glUniform1i($uniforms['lightingEnabled'], (int) $enabled);
         glUniform1i($uniforms['shadowMap'], 1);
         glUniform1i($uniforms['sceneLightCount'], $lights[0] ?? 0);
+        [$blockerCount, $blockerRows, $blockerMasks] = $this->lightBlockers;
+        glUniform1i($uniforms['lightBlockerCount'], $lights === null ? 0 : $blockerCount);
+        if ($lights !== null && $blockerCount > 0) {
+            glUniform4fv($uniforms['lightBlockerRows[0]'], $blockerRows);
+            glUniform1fv($uniforms['lightBlockerMasks[0]'], $blockerMasks);
+        }
         if ($withSdfgi && $environment && $this->sdfgi !== null) {
             $this->sdfgi->setUniforms($uniforms, $lighting->sdfgiStrength);
         } else {
@@ -1030,11 +1074,8 @@ final class Renderer
             $this->initializeShadows();
         }
 
-        $view = new Mat4();
-        $up = abs($direction->y) > 0.98 ? new Vec3(0, 0, 1) : new Vec3(0, 1, 0);
-        $view->lookAt($direction, new Vec3(0, 0, 0), $up);
-        $projection = $local ? self::localShadowProjection($view, $eye, $distance) : self::fitShadowProjection($view, $draws, $direction);
-        $lightMatrix = $projection * $view;
+        $bounds = array_map(static fn (array $draw): array => [$draw[0], $draw[1][2], $draw[4]], $draws);
+        $lightMatrix = SunShadowProjection::make($direction, $bounds, $eye, $distance, self::SHADOW_SIZE);
 
         glBindFramebuffer(GL_FRAMEBUFFER, $this->shadowFramebuffer);
         glViewport(0, 0, self::SHADOW_SIZE, self::SHADOW_SIZE);
@@ -1061,49 +1102,6 @@ final class Renderer
 
         $this->staticShadowMap = $stamp === null ? null : [$sun, $stamp, $lightMatrix];
         return $lightMatrix;
-    }
-
-    private static function localShadowProjection(Mat4 $view, Vec3 $eye, float $distance): Mat4
-    {
-        $center = $view * new Vec4($eye->x, $eye->y, $eye->z, 1.0);
-        $extent = $distance + 1.0;
-        $texel = 2.0 * $extent / self::SHADOW_SIZE;
-        $x = round($center->x / $texel) * $texel;
-        $y = round($center->y / $texel) * $texel;
-        $projection = new Mat4();
-        // Keep upstream casters even when they're outside the camera's field of view.
-        $projection->ortho($x - $extent, $x + $extent, $y - $extent, $y + $extent,
-            -$center->z - 2.0 * $extent, -$center->z + $extent);
-
-        return $projection;
-    }
-
-    private static function fitShadowProjection(Mat4 $view, array $draws, Vec3 $direction): Mat4
-    {
-        $left = $bottom = $farZ = INF;
-        $right = $top = $nearZ = -INF;
-        $highest = 0.0;
-
-        // Fit the map to the casters. Extend its depth to include their shadows on the ground.
-        foreach ($draws as [$model, [, , $corners], , , $joints]) {
-            foreach ($joints === [] ? [$model] : array_map(static fn (Mat4 $joint): Mat4 => $model * $joint, $joints) as $transform) {
-                foreach ($corners as $corner) {
-                    $world = $transform * $corner;
-                    $light = $view * $world;
-                    $left = min($left, $light->x);
-                    $right = max($right, $light->x);
-                    $bottom = min($bottom, $light->y);
-                    $top = max($top, $light->y);
-                    $farZ = min($farZ, $light->z);
-                    $nearZ = max($nearZ, $light->z);
-                    $highest = max($highest, $world->y);
-                }
-            }
-        }
-        $projection = new Mat4();
-        $projection->ortho($left - 1, $right + 1, $bottom - 1, $top + 1, -$nearZ - 1,
-            -$farZ + 1 + $highest / max(0.08, $direction->y));
-        return $projection;
     }
 
     private function initializeShadowTexture(): void
