@@ -13,6 +13,7 @@ use GameEngine\Audio\AudioFile;
 use GameEngine\Audio\AudioStreamPlayer;
 use GameEngine\Audio\AudioStreamPlayer2D;
 use GameEngine\Audio\AudioStreamPlayer3D;
+use GameEngine\EngineSettings;
 use GameEngine\Gameplay\InputMap;
 use GameEngine\Gameplay\FirstPersonSettings;
 use GameEngine\Gameplay\VisualRule;
@@ -101,6 +102,7 @@ final class SceneEditor
     private bool $fourViews = false;
     private ViewportKind $focusedView = ViewportKind::Perspective;
     private ?Project $project = null;
+    private readonly EngineSettings $engineSettings;
     private readonly InterfaceFont $interfaceFont;
     private TextDialog|AnimationChoice|AudioBusEditor|InputMapEditor|AreaTriggerEditor|ExportDialog|VisualEventEditor|ToolForm|SceneContextMenu|MessageDialog|null $pathDialog = null;
     private ExitDialog|TextDialog|null $exitDialog = null;
@@ -141,6 +143,7 @@ final class SceneEditor
     public function __construct(Scene $scene)
     {
         $this->cubeMesh = Mesh::cube();
+        $this->engineSettings = new EngineSettings();
         $this->interfaceFont = new InterfaceFont();
         $this->camera = new FlyCamera();
         $this->sceneDefaults = self::emptySceneLike($scene);
@@ -484,6 +487,8 @@ final class SceneEditor
             $this->editEnvironment();
         } elseif ($action === ProjectAction::InterfaceFont) {
             $this->editInterfaceFont();
+        } elseif ($action === ProjectAction::FrameLimit) {
+            $this->editFrameLimit();
         } elseif ($action === ProjectAction::Undo) {
             $this->undoEdit();
         } elseif ($action === ProjectAction::Redo) {
@@ -499,6 +504,17 @@ final class SceneEditor
                 }
             });
         }
+    }
+
+    private function editFrameLimit(): void
+    {
+        $choices = [];
+        foreach (EngineSettings::FRAME_LIMITS as $limit) {
+            $label = $limit === 0 ? 'Uncapped' : $limit . ' FPS';
+            $choices[$limit] = $label . ($limit === $this->frameLimit() ? ' / Current' : '');
+        }
+        $this->pathDialog = new AnimationChoice('FPS Limit', $choices,
+            fn (string $limit) => $this->engineSettings->setFrameLimit((int) $limit));
     }
 
     private function editInterfaceFont(): void
@@ -928,6 +944,11 @@ final class SceneEditor
     public function showProfiler(): bool
     {
         return $this->profilerVisible;
+    }
+
+    public function frameLimit(): int
+    {
+        return $this->engineSettings->frameLimit();
     }
 
     private function addCamera(?Entity $parent = null): void

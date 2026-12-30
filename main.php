@@ -64,6 +64,7 @@ try {
         showProfiler: $editor->showProfiler(...),
         startMaximized: true,
         onWindowClose: $editor->requestExit(...),
+        frameLimit: $editor->frameLimit(...),
     );
 } catch (Throwable $error) {
     fwrite(STDERR, $error->getMessage() . PHP_EOL);

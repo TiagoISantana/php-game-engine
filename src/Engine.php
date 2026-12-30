@@ -26,6 +26,7 @@ final class Engine
      * @param bool $startFullscreen Opens fullscreen on the primary monitor.
      * @param bool $enableProfiler Enables the F3 frame profiler.
      * @param (callable(): bool)|null $showProfiler Supplies visibility from the editor controls.
+     * @param int|(callable(): int) $frameLimit Maximum frames per second. Zero disables the limit.
      */
     public function run(
         Scene|callable $scene,
@@ -42,6 +43,7 @@ final class Engine
         bool $startFullscreen = false,
         bool $enableProfiler = true,
         ?callable $showProfiler = null,
+        int|callable $frameLimit = EngineSettings::DEFAULT_FRAME_LIMIT,
     ): void {
         if (!glfwInit()) {
             throw new RuntimeException('GLFW could not be initialized.');
@@ -75,7 +77,7 @@ final class Engine
             }
 
             glfwMakeContextCurrent($window);
-            glfwSwapInterval(1);
+            glfwSwapInterval(0);
             $input = new Input($window);
             $windowCloseRequested = false;
             if ($onWindowClose !== null) {
@@ -97,6 +99,8 @@ final class Engine
             };
 
             $lastFrame = $fpsSampleStart = glfwGetTime();
+            $frameDeadline = $lastFrame;
+            $lastLimit = 0;
             $framesSinceSample = 0;
             $fpsLabel = '-- FPS';
 
@@ -126,6 +130,7 @@ final class Engine
                     $input->endFrame();
                     glfwWaitEvents();
                     $lastFrame = $fpsSampleStart = glfwGetTime();
+                    $lastLimit = 0;
                     $framesSinceSample = 0;
                     $fpsLabel = '-- FPS';
                     continue;
@@ -173,6 +178,19 @@ final class Engine
                 $hud->draw($fps, $status, $windowWidth, $windowHeight, $framebufferWidth / $windowWidth, $overlay);
                 glfwSwapBuffers($window);
                 ++$framesSinceSample;
+
+                $limit = is_int($frameLimit) ? $frameLimit : $frameLimit();
+                if ($limit > 0) {
+                    // Carry the deadline forward so late wake-ups do not reduce the target rate.
+                    $scheduledStart = $limit === $lastLimit ? $frameDeadline : $now;
+                    // Reset after an over-budget frame so future frames do not try to catch up.
+                    $frameDeadline = max($scheduledStart + 1.0 / $limit, glfwGetTime());
+                    while (!$windowCloseRequested && !glfwWindowShouldClose($window)
+                        && ($remaining = $frameDeadline - glfwGetTime()) > 0.0) {
+                        glfwWaitEventsTimeout($remaining);
+                    }
+                }
+                $lastLimit = $limit;
             }
         } finally {
             unset($hud);

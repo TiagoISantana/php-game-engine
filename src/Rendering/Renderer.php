@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace GameEngine\Rendering;
 
 use GameEngine\Scene\CameraEffect;
+use GameEngine\Scene\Entity;
 use GameEngine\Scene\GlobalLighting;
 use GameEngine\Scene\GPUParticles3D;
 use GameEngine\Scene\Light3D;
@@ -73,9 +74,10 @@ final class Renderer
         'lightingVolumeMin', 'lightingVolumeMax', 'sdfField', 'sdfSurface', 'sdfOriginCell', 'sdfgiStrength',
     ];
     private const VIEW_RAY_VERTEX_SHADER = <<<'GLSL'
-        #version 410 core
-
         uniform mat4 viewProjection;
+        #ifdef GRID_PLANE
+        uniform int normalAxis;
+        #endif
         out vec3 nearPoint;
         out vec3 farPoint;
 
@@ -88,7 +90,21 @@ final class Renderer
             vec4 farWorld = inverseViewProjection * vec4(clip, 1.0, 1.0);
             nearPoint = nearWorld.xyz / nearWorld.w;
             farPoint = farWorld.xyz / farWorld.w;
-            gl_Position = vec4(clip, 0.0, 1.0);
+
+            #ifdef GRID_PLANE
+            // The grid lies where its selected world coordinate is zero. Solve its clip-space equation
+            // at each vertex so the rasterizer clips and depth-tests the grid.
+            vec4 plane = vec4(inverseViewProjection[0][normalAxis], inverseViewProjection[1][normalAxis],
+                inverseViewProjection[2][normalAxis], inverseViewProjection[3][normalAxis]);
+            if (abs(plane.z) < 1e-12) {
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+            float depth = -(dot(plane.xy, clip) + plane.w) / plane.z;
+            gl_Position = vec4(clip, depth, 1.0);
+            #else
+            gl_Position = vec4(clip, 1.0, 1.0);
+            #endif
         }
         GLSL;
     private const TONE_MAPPING_SHADER = <<<'GLSL'
@@ -142,9 +158,13 @@ final class Renderer
                 float attenuation = 1.0;
                 if (kind > 0.0) {
                     vec3 offset = position.xyz - world;
-                    float distance = length(offset);
-                    float edge = max(0.0, 1.0 - distance / position.w);
-                    attenuation = edge * edge / (1.0 + distance * distance);
+                    float distanceSquared = dot(offset, offset);
+                    if (distanceSquared >= position.w * position.w) {
+                        continue;
+                    }
+                    float distance = sqrt(distanceSquared);
+                    float edge = 1.0 - distance / position.w;
+                    attenuation = edge * edge / (1.0 + distanceSquared);
                     towardLight = offset / max(distance, 0.0001);
                     if (kind > 1.0) {
                         float cone = dot(-towardLight, direction.xyz);
@@ -152,6 +172,9 @@ final class Renderer
                     }
                 }
                 float diffuse = max(dot(normal, towardLight), 0.0);
+                if (diffuse <= 0.0 || attenuation <= 0.0) {
+                    continue;
+                }
                 vec3 halfway = towardLight + view;
                 halfway /= max(length(halfway), 0.0001);
                 float glint = pow(max(dot(normal, halfway), 0.0), exponent);
@@ -299,6 +322,8 @@ final class Renderer
     private int $shadowTexture;
     private int $shadowProgram;
     private int $shadowTransformLocation;
+    /** @var array{array{float, float, float}, list<array{Entity, int}>, Mat4}|null */
+    private ?array $staticShadowMap = null;
     private int $drawCalls = 0;
     private int $triangles = 0;
 
@@ -410,7 +435,8 @@ final class Renderer
             $program = $this->surfaceProgram($material?->shader(), $activeShaders);
             $joints = $entity instanceof SkinnedMesh3D ? $entity->jointMatrices($scene) : [];
             $texture = $this->retainTexture($material?->albedoTexturePath, $activeTextures);
-            $draws[] = [$entity->modelMatrix(), $geometry, $material, $program, $joints, $instance, $instance?->worldPosition(), $texture, $mesh];
+            $draws[] = [$entity->modelMatrix(), $geometry, $material, $program, $joints, $instance,
+                $instance?->worldPosition(), $texture, $mesh, $entity];
         }
         if (count($this->geometry) > count($activeMeshes)) {
             $this->releaseUnusedGeometry($activeMeshes);
@@ -431,6 +457,7 @@ final class Renderer
 
         // The overlay changes these states, so set them before each 3D pass.
         glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
         glDepthMask(true);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_BLEND);
@@ -457,6 +484,9 @@ final class Renderer
             if ($casters !== []) {
                 $lightMatrix = $this->drawShadows($casters, $direction, $views[0]->eye ?? null, $shadowDistance);
             }
+        }
+        if ($lightMatrix === null) {
+            $this->staticShadowMap = null;
         }
 
         glActiveTexture(GL_TEXTURE1);
@@ -524,7 +554,7 @@ final class Renderer
         return [$this->drawCalls, $this->triangles];
     }
 
-    /** @param list<array{Mat4, array{int, int, list<Vec4>, int, ?int}, ?Material3D, int, list<Mat4>, ?MeshInstance3D, ?Vec3, ?int, Mesh}> $draws */
+    /** @param list<array{Mat4, array{int, int, list<Vec4>, int, ?int}, ?Material3D, int, list<Mat4>, ?MeshInstance3D, ?Vec3, ?int, Mesh, Entity}> $draws */
     private function drawView(Scene $scene, ViewportProjection $view, ?Vec3 $direction, ?Mat4 $lightMatrix, array $draws, float $time, bool $postActive, ?array $lights, float $shadowDistance): void
     {
         glViewport(...$view->bounds->pixels);
@@ -532,9 +562,6 @@ final class Renderer
         $viewProjection = $view->matrix;
         $perspective = $view->kind === ViewportKind::Perspective;
         $showGrid = $scene->showGrid && $view->showGrid;
-        if ($perspective && $lighting !== null && $lighting->enabled) {
-            $this->drawSky($viewProjection, $lighting, $direction);
-        }
         if (!$perspective && $showGrid) {
             $this->drawGrid($view, $scene, $direction, $lightMatrix);
         }
@@ -602,8 +629,13 @@ final class Renderer
             $this->triangles += intdiv($vertexCount, 3);
         }
 
-        if ($perspective && $showGrid) {
-            $this->drawGrid($view, $scene, $direction, $lightMatrix, $shadowDistance);
+        if ($perspective) {
+            if ($lighting !== null && $lighting->enabled) {
+                $this->drawSky($viewProjection, $lighting, $direction);
+            }
+            if ($showGrid) {
+                $this->drawGrid($view, $scene, $direction, $lightMatrix, $shadowDistance);
+            }
         }
     }
 
@@ -738,9 +770,12 @@ final class Renderer
         glBindTexture(GL_TEXTURE_2D, $target[0] ?? $this->whiteTexture);
         glActiveTexture(GL_TEXTURE0);
 
+        // Draw at the far plane where opaque geometry has left the depth buffer clear.
+        glDepthFunc(GL_LEQUAL);
         glDepthMask(false);
         $this->drawViewportTriangle();
         glDepthMask(true);
+        glDepthFunc(GL_LESS);
     }
 
     private function initializeSky(): void
@@ -797,7 +832,7 @@ final class Renderer
             }
             GLSL;
 
-        $this->skyProgram = $this->createProgram(self::VIEW_RAY_VERTEX_SHADER, $fragmentSource);
+        $this->skyProgram = $this->createProgram("#version 410 core\n" . self::VIEW_RAY_VERTEX_SHADER, $fragmentSource);
         $this->skyUniforms = self::uniforms($this->skyProgram,
             ['viewProjection', 'skyColor', 'sunDirection', 'sunLight', 'exposure', 'skyImageMode', 'skyImage',
                 'skyBlendWeight', 'skyBlendMode', 'skyBlendImage']);
@@ -828,7 +863,6 @@ final class Renderer
     private function initializeGrid(): void
     {
         $fragmentSource = "#version 410 core\n" . self::LIGHTING_SHADER . "\n" . <<<'GLSL'
-            uniform mat4 viewProjection;
             uniform int normalAxis;
             uniform bool orthographic;
             in vec3 nearPoint;
@@ -848,14 +882,10 @@ final class Renderer
                 // Keep the screen-space derivatives finite for rays along the horizon.
                 float step = ray[normalAxis];
                 float safeStep = (step < 0.0 ? -1.0 : 1.0) * max(abs(step), 0.00001);
-                float t = -nearPoint[normalAxis] / safeStep;
+                float t = clamp(-nearPoint[normalAxis] / safeStep, 0.0, 1.0);
                 vec3 world = nearPoint + t * ray;
                 vec2 coordinates = normalAxis == 0 ? world.zy : normalAxis == 1 ? world.xz : world.xy;
                 vec2 pixelSize = max(fwidth(coordinates), vec2(0.00001));
-                if (t <= 0.0 || t >= 1.0) {
-                    discard;
-                }
-
                 float minor = gridLine(coordinates, pixelSize) * (orthographic ? 1.0 : 1.0 - smoothstep(0.14, 0.35, t));
                 float major = gridLine(coordinates / 10.0, pixelSize / 10.0);
                 float horizontalAxis = 1.0 - smoothstep(0.35, 1.25, abs(coordinates.y) / pixelSize.y);
@@ -870,8 +900,6 @@ final class Renderer
                 color = mix(color, normalAxis == 1 ? blue : green, verticalAxis);
                 float fade = orthographic ? 1.0 : 1.0 - smoothstep(0.20, 0.82, t);
 
-                vec4 clip = viewProjection * vec4(world, 1.0);
-                gl_FragDepth = 0.5 * (clip.z / clip.w) + 0.5;
                 if (lightingEnabled) {
                     vec3 ground = illuminate(vec3(0.16, 0.19, 0.24), world, vec3(0.0, 1.0, 0.0), 0.0);
                     fragmentColor = vec4(mix(ground, color.rgb, color.a), fade);
@@ -881,7 +909,7 @@ final class Renderer
             }
             GLSL;
 
-        $this->gridProgram = $this->createProgram(self::VIEW_RAY_VERTEX_SHADER, $fragmentSource);
+        $this->gridProgram = $this->createProgram("#version 410 core\n#define GRID_PLANE\n" . self::VIEW_RAY_VERTEX_SHADER, $fragmentSource);
         $this->gridViewProjectionLocation = glGetUniformLocation($this->gridProgram, 'viewProjection');
         $this->gridNormalAxisLocation = glGetUniformLocation($this->gridProgram, 'normalAxis');
         $this->gridOrthographicLocation = glGetUniformLocation($this->gridProgram, 'orthographic');
@@ -978,9 +1006,26 @@ final class Renderer
         glUniform3f($location, $color[0] * $strength, $color[1] * $strength, $color[2] * $strength);
     }
 
-    /** @param list<array{Mat4, array{int, int, list<Vec4>, int, ?int}, ?Material3D, int, list<Mat4>}> $draws */
+    /** @param array<array{Mat4, array{int, int, list<Vec4>, int, ?int}, ?Material3D, int, list<Mat4>, ?MeshInstance3D, ?Vec3, ?int, Mesh, Entity}> $draws */
     private function drawShadows(array $draws, Vec3 $direction, ?Vec3 $eye, float $distance): Mat4
     {
+        $local = $eye !== null && $distance > 0.0;
+        $sun = [$direction->x, $direction->y, $direction->z];
+        $stamp = $local ? null : [];
+        if ($stamp !== null) {
+            foreach ($draws as [, , , , $joints, , , , , $entity]) {
+                if ($joints !== []) {
+                    $stamp = null;
+                    break;
+                }
+                $stamp[] = [$entity, $entity->transformRevision()];
+            }
+        }
+        if ($stamp !== null && $this->staticShadowMap !== null
+            && $this->staticShadowMap[0] === $sun && $this->staticShadowMap[1] === $stamp) {
+            return $this->staticShadowMap[2];
+        }
+
         if ($this->shadowFramebuffer === null) {
             $this->initializeShadows();
         }
@@ -988,7 +1033,6 @@ final class Renderer
         $view = new Mat4();
         $up = abs($direction->y) > 0.98 ? new Vec3(0, 0, 1) : new Vec3(0, 1, 0);
         $view->lookAt($direction, new Vec3(0, 0, 0), $up);
-        $local = $eye !== null && $distance > 0.0;
         $projection = $local ? self::localShadowProjection($view, $eye, $distance) : self::fitShadowProjection($view, $draws, $direction);
         $lightMatrix = $projection * $view;
 
@@ -1015,6 +1059,7 @@ final class Renderer
         glDisable(GL_POLYGON_OFFSET_FILL);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+        $this->staticShadowMap = $stamp === null ? null : [$sun, $stamp, $lightMatrix];
         return $lightMatrix;
     }
 

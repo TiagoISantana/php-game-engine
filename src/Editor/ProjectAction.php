@@ -13,6 +13,7 @@ enum ProjectAction: string
     case Export = 'Export Build';
     case InputMap = 'Input Map';
     case InterfaceFont = 'Interface Font';
+    case FrameLimit = 'FPS Limit';
     case SetStartScene = 'Set Start Scene';
     case SetGameCamera = 'Set Game Camera';
     case EditGameScript = 'Edit game.php';

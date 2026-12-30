@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use GameEngine\Engine;
+use GameEngine\EngineSettings;
 use GameEngine\Input;
 use GameEngine\Project\Project;
 use GameEngine\Project\ProjectRuntime;
@@ -31,7 +32,8 @@ try {
             }
         };
         (new Engine())->run($runtime->scene(...), $update, $arguments[1] ?? $project->name(), drawOverlay: $runtime->drawUi(...),
-            showFps: static fn (): bool => !$exported && !$runtime->hasVisibleOverlay(), startFullscreen: $exported, enableProfiler: !$exported);
+            showFps: static fn (): bool => !$exported && !$runtime->hasVisibleOverlay(), startFullscreen: $exported, enableProfiler: !$exported,
+            frameLimit: $exported ? EngineSettings::DEFAULT_FRAME_LIMIT : (new EngineSettings())->frameLimit());
     } finally {
         $runtime->closeAudio();
     }
