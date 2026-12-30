@@ -6,6 +6,7 @@ namespace GameEngine\Editor;
 
 use Closure;
 use GameEngine\Input;
+use GameEngine\Rendering\Hud;
 use GameEngine\Rendering\ViewportBounds;
 use GameEngine\Rendering\ViewportProjection;
 use GameEngine\Scene\CanvasLayer;
@@ -142,7 +143,8 @@ final class OverlayEditor
         $context->scissor($x, $y, $w, $h);
         $context->translate($x, $y);
         $context->scale($w / $width, $h / $height);
-        $this->ui->draw($context, $width, $height, array_values($this->preview->controls()));
+        Hud::withTextRenderer(null,
+            fn () => $this->ui->draw($context, $width, $height, array_values($this->preview->controls()), $this->scene->overlayTheme));
         $context->restore();
         $context->beginPath();
         $context->rect($x, $y, $w, $h);

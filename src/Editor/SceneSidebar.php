@@ -14,6 +14,8 @@ use GL\VectorGraphics\VGContext;
 final class SceneSidebar
 {
     private const WIDTH = 192;
+    private const MIN_WIDTH = 156;
+    private const RESIZE_HANDLE = 7;
     private const DOCK_MIN_WIDTH = 700;
     private const HEADER = 40;
     private const ROW_HEIGHT = 26;
@@ -23,6 +25,9 @@ final class SceneSidebar
     private ?bool $visibility = null;
     private bool $open = false;
     private int $windowWidth = 0;
+    private int $preferredWidth = self::WIDTH;
+    private int $maximumWidth = self::WIDTH;
+    private ?float $resizeOffset = null;
     private int $width = 0;
     private int $height = 0;
     private int $top = 0;
@@ -56,10 +61,12 @@ final class SceneSidebar
         return $this->fileSystem;
     }
 
-    public function layout(int $width, int $height, int $toolbarHeight): void
+    public function layout(int $width, int $height, int $toolbarHeight, int $inspectorWidth = 0): void
     {
         $this->windowWidth = $width;
-        $this->width = min(self::WIDTH, max(1, $width - 16));
+        $viewportWidth = $width >= self::DOCK_MIN_WIDTH ? 224 : 96;
+        $this->maximumWidth = max(1, $width - $inspectorWidth - $viewportWidth);
+        $this->width = min($this->preferredWidth, $this->maximumWidth);
         $this->height = $height;
         $this->top = $toolbarHeight;
         $this->open = $this->visibility ?? ($width >= self::DOCK_MIN_WIDTH);
@@ -80,6 +87,39 @@ final class SceneSidebar
             : self::contains($this->openButton(), $x, $y);
     }
 
+    public function capturesTree(float $x, float $y): bool
+    {
+        return $this->open && self::contains([0, $this->top, $this->width, $this->sceneBottom - $this->top], $x, $y);
+    }
+
+    public function sceneAt(float $x, float $y, int $count): ?int
+    {
+        $top = $this->sceneListTop();
+        $height = $this->sceneListHeight($count);
+        if (!$this->capturesTree($x, $y) || !self::contains([0, $top, $this->width, $height], $x, $y)) {
+            return null;
+        }
+        $this->sceneScroll = self::clampScroll($this->sceneScroll, $count, $height);
+        return (int) floor(($y - $top + $this->sceneScroll) / self::ROW_HEIGHT);
+    }
+
+    public function isResizing(): bool
+    {
+        return $this->resizeOffset !== null;
+    }
+
+    public function resizeTo(float $x): void
+    {
+        if ($this->resizeOffset !== null) {
+            $this->preferredWidth = max(self::MIN_WIDTH, min($this->maximumWidth, (int) round($x + $this->resizeOffset)));
+        }
+    }
+
+    public function finishResize(): void
+    {
+        $this->resizeOffset = null;
+    }
+
     public function handlePress(float $x, float $y, int $sceneCount, EditorScene $active, bool $allowDrag = true): bool
     {
         if (!$this->capturesPointer($x, $y)) {
@@ -87,6 +127,10 @@ final class SceneSidebar
         }
         if (!$this->open || self::contains($this->closeButton(), $x, $y)) {
             $this->visibility = $this->open = !$this->open;
+            return true;
+        }
+        if (self::contains($this->resizeHandle(), $x, $y)) {
+            $this->resizeOffset = $this->width - $x;
             return true;
         }
         if ($this->fileSystem->capturesPointer($x, $y)) {
@@ -98,11 +142,8 @@ final class SceneSidebar
             return true;
         }
 
-        $sceneHeight = $this->sceneListHeight($sceneCount);
         $rootTop = $this->rootTop($sceneCount);
-        if ($y >= $this->sceneListTop() && $y < $this->sceneListTop() + $sceneHeight) {
-            $this->sceneScroll = self::clampScroll($this->sceneScroll, $sceneCount, $sceneHeight);
-            $index = (int) floor(($y - $this->sceneListTop() + $this->sceneScroll) / self::ROW_HEIGHT);
+        if (($index = $this->sceneAt($x, $y, $sceneCount)) !== null) {
             ($this->switchScene)($index);
         } elseif ($y >= $rootTop && $y < $rootTop + self::ROW_HEIGHT) {
             ($this->selectObject)(null);
@@ -250,7 +291,7 @@ final class SceneSidebar
     }
 
     /** @param list<EditorScene> $scenes */
-    public function draw(VGContext $context, array $scenes, EditorScene $active, float $cursorX, float $cursorY): void
+    public function draw(VGContext $context, array $scenes, EditorScene $active, float $cursorX, float $cursorY, bool $sceneFocused = false): void
     {
         $hoverColor = [49, 62, 80, 255];
         $buttonColor = [43, 52, 66, 255];
@@ -295,6 +336,9 @@ final class SceneSidebar
                 $y = $sceneTop + $index * self::ROW_HEIGHT - $this->sceneScroll;
                 if ($y + self::ROW_HEIGHT > $sceneTop && $y < $sceneTop + $sceneHeight) {
                     $this->drawRow($context, $scene->name, $y, 0, $scene === $active, $cursorX, $cursorY);
+                    if ($sceneFocused && $scene === $active) {
+                        self::rect($context, [4, $y + 4, 2, self::ROW_HEIGHT - 8], AnimationUi::ACCENT, 1);
+                    }
                 }
             }
             $context->restore();
@@ -328,6 +372,10 @@ final class SceneSidebar
         }
         $context->restore();
         $this->fileSystem->draw($context, $cursorX, $cursorY);
+        $handle = $this->resizeHandle();
+        $highlight = $this->isResizing() || self::contains($handle, $cursorX, $cursorY);
+        self::rect($context, [$this->width - ($highlight ? 3 : 1), $this->top, $highlight ? 3 : 1, $this->height - $this->top],
+            $highlight ? AnimationUi::ACCENT : AnimationUi::LINE);
     }
 
     private function drawRow(
@@ -514,6 +562,12 @@ final class SceneSidebar
     private function closeButton(): array
     {
         return [$this->width - 38, $this->top + 7, 26, 26];
+    }
+
+    /** @return array{int, int, int, int} */
+    private function resizeHandle(): array
+    {
+        return [max(0, $this->width - self::RESIZE_HANDLE), $this->top, min(self::RESIZE_HANDLE, $this->width), $this->height - $this->top];
     }
 
     /** @param array{int, int, int, int} $bounds */

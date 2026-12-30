@@ -39,6 +39,16 @@ final class MeshInstance3D extends Entity
         return $this->lods;
     }
 
+    /** @param list<array{float, Mesh}> $levels */
+    public function setLods(array $levels): void
+    {
+        $draft = new self($this->mesh);
+        foreach ($levels as [$distance, $mesh]) {
+            $draft->addLod($distance, $mesh);
+        }
+        $this->lods = $draft->lods;
+    }
+
     public function visibleAtDistance(float $distance): bool
     {
         return $distance >= $this->visibilityRangeBegin && ($this->visibilityRangeEnd <= 0.0 || $distance < $this->visibilityRangeEnd);

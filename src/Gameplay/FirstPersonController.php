@@ -32,11 +32,15 @@ final class FirstPersonController
         private readonly bool $jumpEnabled = false,
         private readonly bool $moveParentBody = false,
         private readonly float $speed = self::SPEED,
+        private readonly bool $sceneOwned = false,
     ) {
     }
 
     public function update(Scene $scene, Input $input, float $deltaTime, float $mouseSensitivity = 1.0): void
     {
+        if (!$this->sceneOwned && $scene->firstPerson !== null) {
+            return;
+        }
         if (!$input->isFocused() || $input->isGameplayInputBlocked()) {
             return;
         }

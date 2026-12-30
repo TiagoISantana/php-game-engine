@@ -35,6 +35,7 @@ final class LightingSidebar
         ['toggle', 'Cast shadows', 'shadows'],
         ['slider', 'Strength', 'shadowStrength', 0.0, 1.0],
         ['slider', 'Softness', 'shadowSoftness', 0.0, 5.0],
+        ['slider', 'Camera radius', 'shadowDistance', 0.0, 200.0],
         ['section', 'View'],
         ['slider', 'Exposure EV', 'exposure', -3.0, 3.0],
         ['section', 'Screen-space lighting'],

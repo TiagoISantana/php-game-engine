@@ -15,7 +15,7 @@ final class Camera extends Entity
 
     public function __construct(
         string $name = 'Camera',
-        public readonly float $fieldOfView = 45.0,
+        public float $fieldOfView = 45.0,
     ) {
         if (!is_finite($fieldOfView) || $fieldOfView <= 0.0 || $fieldOfView >= 180.0) {
             throw new InvalidArgumentException('Camera field of view must be between 0 and 180 degrees.');

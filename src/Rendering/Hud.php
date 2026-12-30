@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace GameEngine\Rendering;
 
+use Closure;
 use GameEngine\Scene\Camera;
 use GameEngine\Scene\Entity;
 use GL\Math\Vec3;
@@ -69,6 +70,7 @@ final class Hud
     private const PADDING = 6;
     private const MARGIN = 12;
     private const LINE_GAP = 4;
+    private static ?Closure $textRenderer = null;
 
     private VGContext $context;
 
@@ -207,6 +209,23 @@ final class Hud
         }
     }
 
+    /** @param (Closure(VGContext, string, int, int, int, array): bool)|null $renderer */
+    public static function withTextRenderer(?Closure $renderer, Closure $draw): void
+    {
+        $previous = self::$textRenderer;
+        self::$textRenderer = $renderer;
+        try {
+            $draw();
+        } finally {
+            self::$textRenderer = $previous;
+        }
+    }
+
+    public static function drawCustomText(VGContext $context, string $label, int $left, int $top, int $pixelSize, array $color): bool
+    {
+        return self::$textRenderer !== null && (self::$textRenderer)($context, $label, $left, $top, $pixelSize, $color);
+    }
+
     /** @param array{int, int, int, int} $color */
     public static function drawBitmapText(
         VGContext $context,
@@ -216,6 +235,9 @@ final class Hud
         int $pixelSize,
         array $color = [235, 242, 255, 255],
     ): void {
+        if (self::drawCustomText($context, $label, $left, $top, $pixelSize, $color)) {
+            return;
+        }
         $characterAdvance = 4 * $pixelSize;
         $context->beginPath();
         foreach (str_split(strtoupper($label)) as $index => $character) {

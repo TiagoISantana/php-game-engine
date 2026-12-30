@@ -12,6 +12,7 @@ enum ProjectAction: string
     case Save = 'Save Project';
     case Export = 'Export Build';
     case InputMap = 'Input Map';
+    case InterfaceFont = 'Interface Font';
     case SetStartScene = 'Set Start Scene';
     case SetGameCamera = 'Set Game Camera';
     case EditGameScript = 'Edit game.php';
@@ -19,4 +20,11 @@ enum ProjectAction: string
     case InheritScene = 'Inherit Scene';
     case SetGravity = 'Scene Gravity';
     case AudioBuses = 'Audio Buses';
+    case PhysicsQuery = 'Physics Queries';
+    case PlayerControls = 'Player Controls';
+    case OverlayTheme = 'Overlay Theme';
+    case Environment = 'Environment Options';
+    case Undo = 'Undo';
+    case Redo = 'Redo';
+    case Profiler = 'Toggle Frame Profiler';
 }

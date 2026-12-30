@@ -42,15 +42,25 @@ final class AnimationPlayer extends Entity
         if ($autoplay !== null && !isset($clips[$autoplay])) {
             throw new InvalidArgumentException('Autoplay must name a clip.');
         }
+        $speed = $record['speed'] ?? $this->speed;
+        $poseInterval = $record['loopPoseInterval'] ?? $this->loopPoseInterval;
+        foreach ([$speed, $poseInterval] as $rate) {
+            if ((!is_int($rate) && !is_float($rate)) || !is_finite($rate)) {
+                throw new InvalidArgumentException('Animation playback settings need finite numbers.');
+            }
+        }
         $this->clips = $clips;
         $this->autoplay = $autoplay;
+        $this->speed = $speed;
+        $this->loopPoseInterval = $poseInterval;
         $this->playing = null;
         $this->autoplayPending = true;
     }
 
     public function definition(): array
     {
-        return ['autoplay' => $this->autoplay, 'clips' => array_map(get_object_vars(...), $this->clips)];
+        return ['autoplay' => $this->autoplay, 'clips' => array_map(get_object_vars(...), $this->clips),
+            'speed' => $this->speed, 'loopPoseInterval' => $this->loopPoseInterval];
     }
 
     public function clip(string $name): AnimationClip

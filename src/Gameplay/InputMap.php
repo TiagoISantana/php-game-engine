@@ -117,6 +117,7 @@ final class InputMap
             'look_down' => [InputBinding::axis(GLFW_GAMEPAD_AXIS_RIGHT_Y)],
             'look_left' => [InputBinding::axis(GLFW_GAMEPAD_AXIS_RIGHT_X, -1)],
             'look_right' => [InputBinding::axis(GLFW_GAMEPAD_AXIS_RIGHT_X)],
+            'jump' => [InputBinding::key(GLFW_KEY_SPACE), InputBinding::button(GLFW_GAMEPAD_BUTTON_A)],
             'toggle_mouse_capture' => [InputBinding::key(GLFW_KEY_TAB)],
         ];
     }

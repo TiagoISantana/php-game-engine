@@ -7,10 +7,10 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Feature | Current support |
 | --- | --- |
 | MeshInstance3D | Editor nodes, PHP construction, shared mesh resources, and project persistence. |
-| Procedural mesh generation | PHP triangle buffers, planes, cubes, and heightfields. |
+| Procedural mesh generation | Visual generators for cubes, tiled planes, and terrain. PHP accepts custom triangle buffers and height samples. |
 | GridMap level creation | Missing. |
 | CSG modeling tools | Missing. |
-| Terrain | Heightfield meshes. Terrain surface collisions require further work. |
+| Terrain | Heightfield meshes with optional matching static triangle collision. |
 | 3D cameras and multiple camera systems | Selectable game camera, editor camera preview, four editor views, and a renderer that accepts multiple viewports. |
 | Directional, omni, and spot lights | Editable light nodes with direct shading, plus an environment sun and ambient light. |
 | Real-time shadows | Environment sun shadow map. Scene light nodes currently provide unshadowed lighting. |
@@ -23,7 +23,7 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Normal and displacement mapping | Missing. |
 | Skeletal meshes | Weighted 3D skinning with up to 48 joints per skin. |
 | Blend shapes | Missing. |
-| Level of Detail | Camera-distance mesh swaps configured in PHP and stored in projects. |
+| Level of Detail | Camera-distance mesh swaps edited in Inspector Node Tools or configured in PHP. |
 | Occlusion culling | Missing. |
 | Frustum culling | Per-viewport mesh bounds tests, including skinned bounds. |
 | Visibility ranges | Editable camera-distance bounds for mesh instances. |
@@ -41,7 +41,7 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Physics interpolation | Missing. |
 | Vehicle physics, soft bodies, ragdolls, and physical joints | Missing. |
 | Gravity customization | Scene gravity vector and per-body gravity scale. |
-| Physics queries and shape casting | Ray casts, box casts, and box overlaps against scene colliders. |
+| Physics queries and shape casting | Editor tests and PHP APIs for ray casts, box casts, and overlaps against scene colliders. |
 
 ## Animation
 
@@ -54,13 +54,13 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Skeleton3D and Skeleton2D | Skeleton3D and weighted skinning are available. Skeleton2D is missing. |
 | Bone attachments | Parent a node to a Bone3D to follow its animated pose. |
 | Inverse kinematics | Missing. |
-| Animation retargeting | Named-bone rotation retargeting for 3D skeletons. |
+| Animation retargeting | Named-bone rotation retargeting for 3D skeletons via Visual Events or PHP. |
 | Blend shapes | Missing. |
 | Animation callbacks | Runtime clip-finished and state-changed signals. Keyed callback tracks are missing. |
 | Property animation | Position, rotation, and scale keyframes. Other scalar and vector properties can use scripted tweens. |
 | Audio synchronization | Missing. |
 | Procedural animation | Skeleton modifiers and PHP callbacks. |
-| Tween animations | Runtime scalar and vector tweens with easing, cancellation, and completion callbacks. |
+| Tween animations | Visual transform tweens with durations, easing, and completion signals. Runtime scalar and vector tweens are also available in PHP. |
 | Movie Maker mode | Missing. |
 
 ## Audio
@@ -79,7 +79,7 @@ This checklist tracks the Godot-style features available in this engine and the 
 | Feature | Current support |
 | --- | --- |
 | Panels, buttons, labels, checkboxes, sliders, and progress bars | Persistent CanvasLayer controls with a visual editor and a PHP API for live values. |
-| Custom themes and controls | Configurable colors and radius, with a base control for drawing and pointer input. |
+| Custom themes and controls | Scene overlay theme editor for colors, corner radius, and text size. PHP supports custom controls for drawing and pointer input. |
 | Responsive layouts, anchors, and margins | Viewport-relative anchors and pixel offsets. |
 | Rich text, text inputs, radio buttons, and dropdown menus | Missing in the game UI. |
 | Scroll, tab, and split containers | Missing in the game UI. |

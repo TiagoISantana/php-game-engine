@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace GameEngine\Scene;
 
 use Closure;
+use GameEngine\Gameplay\VisualRule;
 use GL\Math\Mat4;
 use GL\Math\Vec3;
 use GL\Math\Vec4;
@@ -21,6 +22,8 @@ class Entity
     private array $groups = [];
     /** @var array<string, list<Closure>> */
     private array $signals = [];
+    /** @var list<VisualRule> */
+    private array $visualRules = [];
 
     public Vec3 $position;
     public Vec3 $rotation;
@@ -109,6 +112,23 @@ class Entity
     public function hasScript(): bool
     {
         return $this->scriptSource !== null || $this->scriptPath !== null;
+    }
+
+    /** @return list<VisualRule> */
+    public function visualRules(): array
+    {
+        return $this->visualRules;
+    }
+
+    /** @param list<VisualRule> $rules */
+    public function setVisualRules(array $rules): void
+    {
+        foreach ($rules as $rule) {
+            if (!$rule instanceof VisualRule) {
+                throw new InvalidArgumentException('Expected a visual event rule.');
+            }
+        }
+        $this->visualRules = array_values($rules);
     }
 
     public function addToGroup(string $group): void

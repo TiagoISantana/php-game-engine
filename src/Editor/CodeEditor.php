@@ -225,7 +225,7 @@ final class CodeEditor
         self::rect($context, 0, 0, $width, $height, [20, 24, 33, 255]);
         self::rect($context, 0, 0, $width, self::CODE_TOP, [34, 40, 53, 255]);
         self::rect($context, 0, self::CODE_TOP, 52, $height - self::CODE_TOP, [27, 33, 45, 255]);
-        $font = $this->font ??= self::loadFont($context);
+        $font = $this->font ??= InterfaceFont::systemFace($context, monospace: true);
         if ($font >= 0) {
             $context->fontFaceId($font);
             $context->fontSize(self::FONT_SIZE);
@@ -233,20 +233,20 @@ final class CodeEditor
         }
         $context->save();
         $context->scissor(12, 0, max(1, $width - 360), self::CODE_TOP);
-        $this->text($context, $this->language . '  /  ' . $this->title . ($this->changed() ? ' *' : ''), 18, 31, self::COLORS['text']);
+        $this->chromeText($context, $this->language . '  /  ' . $this->title . ($this->changed() ? ' *' : ''), 18, 31, self::COLORS['text']);
         $context->restore();
         foreach ($this->buttons($width) as $label => [$x, $y, $w, $h]) {
             $color = $label === 'Apply' ? [43, 92, 155, 255] : [49, 58, 74, 255];
             self::rect($context, $x, $y, $w, $h, $color);
-            $this->text($context, $label, $x + 10, $y + 19, self::COLORS['text']);
+            $this->chromeText($context, $label, $x + 10, $y + 19, self::COLORS['text']);
         }
 
-        $this->drawSource($context, $width, $height);
+        Hud::withTextRenderer(null, fn () => $this->drawSource($context, $width, $height));
         $statusY = max(self::CODE_TOP, $height - self::STATUS_HEIGHT);
         self::rect($context, 0, $statusY, $width, self::STATUS_HEIGHT, [34, 40, 53, 255]);
         [$row, $column] = $this->buffer->coordinates();
         $status = $this->message !== '' ? $this->message : 'Line ' . ($row + 1) . '   Column ' . ($column + 1);
-        $this->text($context, $status, 14, $statusY + 20, $this->error ? [255, 171, 154, 255] : [170, 187, 207, 255]);
+        $this->chromeText($context, $status, 14, $statusY + 20, $this->error ? [255, 171, 154, 255] : [170, 187, 207, 255]);
     }
 
     private function drawSource(VGContext $context, int $width, int $height): void
@@ -345,25 +345,11 @@ final class CodeEditor
         return max(1, (int) floor(($width - self::CODE_LEFT - 12) / $this->letterWidth));
     }
 
-    private static function loadFont(VGContext $context): int
+    private function chromeText(VGContext $context, string $text, int $x, int $baseline, array $color): void
     {
-        $existing = $context->findFont('php-editor');
-        if ($existing >= 0) {
-            return $existing;
+        if (!Hud::drawCustomText($context, $text, $x, $baseline - 9, 2, $color)) {
+            $this->text($context, $text, $x, $baseline, $color);
         }
-        $windows = getenv('SystemRoot') ?: 'C:\\Windows';
-        foreach ([
-            '/System/Library/Fonts/Supplemental/Andale Mono.ttf',
-            '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf',
-            '/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf',
-            $windows . '\\Fonts\\consola.ttf',
-        ] as $path) {
-            if (is_file($path) && ($font = $context->createFont('php-editor', $path)) >= 0) {
-                return $font;
-            }
-        }
-
-        return -1;
     }
 
     /** @param array{int, int, int, int} $color */

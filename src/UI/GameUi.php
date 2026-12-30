@@ -93,22 +93,24 @@ final class GameUi
     }
 
     /** @internal @param list<Control> $sceneControls */
-    public function draw(VGContext $context, int $width, int $height, array $sceneControls = []): void
+    public function draw(VGContext $context, int $width, int $height, array $sceneControls = [], ?Theme $sceneTheme = null): void
     {
-        $controls = [...$sceneControls, ...array_values($this->controls)];
+        $controls = [...array_values($sceneControls), ...array_values($this->controls)];
         if ($controls === []) {
             return;
         }
         $context->save();
         $context->scissor(0, 0, $width, $height);
-        foreach ($controls as $control) {
+        $sceneCount = count($sceneControls);
+        foreach ($controls as $index => $control) {
             if (!$control->visible) {
                 continue;
             }
             $bounds = $control->layout->bounds($width, $height);
             if ($bounds[2] > 0.0 && $bounds[3] > 0.0) {
                 $context->save();
-                $control->draw($context, $bounds, $this->theme, $control === $this->hovered, $control === $this->pressed);
+                $theme = $index < $sceneCount ? ($sceneTheme ?? $this->theme) : $this->theme;
+                $control->draw($context, $bounds, $theme, $control === $this->hovered, $control === $this->pressed);
                 $context->restore();
             }
         }

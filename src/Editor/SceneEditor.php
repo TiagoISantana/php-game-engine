@@ -14,6 +14,8 @@ use GameEngine\Audio\AudioStreamPlayer;
 use GameEngine\Audio\AudioStreamPlayer2D;
 use GameEngine\Audio\AudioStreamPlayer3D;
 use GameEngine\Gameplay\InputMap;
+use GameEngine\Gameplay\FirstPersonSettings;
+use GameEngine\Gameplay\VisualRule;
 use GameEngine\Input;
 use GameEngine\Physics\TriangleCollider;
 use GameEngine\Project\AssetPath;
@@ -37,6 +39,7 @@ use GameEngine\Scene\Bone3D;
 use GameEngine\Scene\Camera;
 use GameEngine\Scene\CameraEffect;
 use GameEngine\Scene\CanvasLayer;
+use GameEngine\Scene\CollisionObject3D;
 use GameEngine\Scene\CollisionShape;
 use GameEngine\Scene\Entity;
 use GameEngine\Scene\GlobalLighting;
@@ -47,14 +50,17 @@ use GameEngine\Scene\Material3D;
 use GameEngine\Scene\Mesh;
 use GameEngine\Scene\MeshInstance3D;
 use GameEngine\Scene\Node3D;
+use GameEngine\Scene\ParticleStyle;
 use GameEngine\Scene\PhysicsBody3D;
 use GameEngine\Scene\RigidBody3D;
 use GameEngine\Scene\Scene;
 use GameEngine\Scene\SceneComposer;
 use GameEngine\Scene\SceneInstance3D;
+use GameEngine\Scene\SkinnedMesh3D;
 use GameEngine\Scene\Skeleton3D;
 use GameEngine\Scene\StaticBody3D;
 use GameEngine\Scene\TransformSnapshot;
+use GameEngine\UI\Theme;
 use GL\Math\Vec3;
 use GL\Math\Vec4;
 use GL\VectorGraphics\VGContext;
@@ -73,11 +79,15 @@ final class SceneEditor
     private const DEFAULT_FOG_DENSITY = 0.035;
     private const MODEL_EXTENSIONS = ['obj', 'gltf', 'glb', 'dae', 'fbx', 'blend'];
     private const COLLAPSED_SCENE_BUTTON_OFFSET = 34;
-    private const STOP_BUTTON = [12, 10, 96, 30];
+    private const PLAY_BUTTONS = [
+        'stop' => [12, 10, 64, 30],
+        'pause' => [82, 10, 80, 30],
+        'step' => [168, 10, 62, 30],
+        'profiler' => [236, 10, 88, 30],
+    ];
 
     private readonly Mesh $cubeMesh;
     private ?Mesh $floorMesh = null;
-    private ?Mesh $terrainMesh = null;
     private readonly EditorToolbar $toolbar;
     private readonly FlyCamera $camera;
     private readonly SceneSidebar $sceneSidebar;
@@ -91,7 +101,8 @@ final class SceneEditor
     private bool $fourViews = false;
     private ViewportKind $focusedView = ViewportKind::Perspective;
     private ?Project $project = null;
-    private TextDialog|AnimationChoice|AudioBusEditor|InputMapEditor|AreaTriggerEditor|ExportDialog|null $pathDialog = null;
+    private readonly InterfaceFont $interfaceFont;
+    private TextDialog|AnimationChoice|AudioBusEditor|InputMapEditor|AreaTriggerEditor|ExportDialog|VisualEventEditor|ToolForm|SceneContextMenu|MessageDialog|null $pathDialog = null;
     private ExitDialog|TextDialog|null $exitDialog = null;
     private AudioBuses $audioBuses;
     private InputMap $inputMap;
@@ -105,8 +116,10 @@ final class SceneEditor
     private ?Material3D $materialClipboard = null;
     private ?ProjectRuntime $runtime = null;
     private bool $runtimePaused = false;
+    private bool $profilerVisible = false;
     private bool $captureOnResume = false;
     private int $startScene = 0;
+    private bool $sceneRowFocused = false;
     private bool $dirty = false;
     private bool $choosingParent = false;
     private bool $choosingInstance = false;
@@ -122,10 +135,13 @@ final class SceneEditor
     private ?array $lookCursor = null;
     /** @var array{string, float, float, bool}|null */
     private ?array $filePress = null;
+    /** @var array{Vec3, Vec3, ?Bounds3D, ?Bounds3D, ?Vec3, ?Vec3}|null */
+    private ?array $physicsGuide = null;
 
     public function __construct(Scene $scene)
     {
         $this->cubeMesh = Mesh::cube();
+        $this->interfaceFont = new InterfaceFont();
         $this->camera = new FlyCamera();
         $this->sceneDefaults = self::emptySceneLike($scene);
         $this->active = new EditorScene('Main', $scene);
@@ -148,6 +164,7 @@ final class SceneEditor
             $this->editTriggers(...),
             $this->editOverlay(...),
             $this->editCameraEffect(...),
+            $this->editNodeTools(...),
         );
         $this->inspector->setLighting($scene->lighting);
         $this->inspector->setAudioBuses($this->audioBuses);
@@ -174,23 +191,27 @@ final class SceneEditor
         return $this->addMesh($this->cubeMesh, 'Cube', $recordHistory);
     }
 
-    private function addNode(): void
+    private function addNode(?Entity $parent = null): void
     {
         $node = new Node3D($this->active->nextObjectName('Node3D'));
-        $this->addEntity($node);
+        $this->addEntity($node, parent: $parent);
         $this->selectObject($node);
     }
 
-    private function addSceneNode(string $type): void
+    private function addSceneNode(string $type, ?Entity $parent = null): void
     {
         $this->finishPointerGesture();
         if ($type === 'Fog') {
             $this->enableFog();
             return;
         }
+        if ($type === 'Terrain' || $type === 'Plane') {
+            $this->createProceduralMesh($type, $parent);
+            return;
+        }
         $name = $this->active->nextObjectName($type);
         if ($type === 'Animated Rig') {
-            $this->addAnimatedRig($name);
+            $this->addAnimatedRig($name, $parent);
             return;
         }
         if ($type === 'CanvasLayer') {
@@ -200,10 +221,11 @@ final class SceneEditor
             $node = new StaticBody3D($this->floorMesh, $name);
             $node->position->y = -0.23;
             $node->scale = new Vec3(8.0, 0.2, 8.0);
-        } elseif ($type === 'Terrain') {
-            $this->terrainMesh ??= Mesh::terrain();
-            $node = new MeshInstance3D($this->terrainMesh, $name);
-            $node->position->y = -1.65;
+        } elseif ($type === 'StaticBody3D') {
+            $node = new StaticBody3D($this->cubeMesh, $name);
+            if ($parent === null) {
+                $node->position = $this->availableMeshPosition($this->cubeMesh);
+            }
         } elseif (($kind = LightKind::tryFrom($type)) !== null) {
             $node = new Light3D($kind, $name);
             $node->position = new Vec3(0, 4, 0);
@@ -231,11 +253,50 @@ final class SceneEditor
                 'GPU Particles' => new GPUParticles3D($name),
                 default => new Area3D($name),
             };
-            $node->position = $this->availableMeshPosition($this->cubeMesh, $node instanceof RigidBody3D ? 3.0 : 0.0);
+            if ($parent === null) {
+                $node->position = $this->availableMeshPosition($this->cubeMesh, $node instanceof RigidBody3D ? 3.0 : 0.0);
+            }
         }
 
-        $this->addEntity($node);
+        $this->addEntity($node, parent: $parent);
         $this->selectObject($node);
+    }
+
+    private function createProceduralMesh(string $type, ?Entity $parent = null): void
+    {
+        $terrain = $type === 'Terrain';
+        $fields = $terrain ? [
+            'shape' => ['Shape', 'rolling', ['rolling' => 'Rolling', 'hill' => 'Hill', 'flat' => 'Flat']],
+            'samples' => ['Samples Per Side', '33', 'Whole number from 2 to 129'],
+            'spacing' => ['Sample Spacing', '0.78', 'Distance in world units'],
+            'height' => ['Height Scale', '1', 'Nonnegative height multiplier'],
+        ] : [
+            'samples' => ['Tiles Per Side', '1', 'Whole number from 1 to 128'],
+        ];
+        $fields['collision'] = ['Static Collision', 'off', ['off' => 'Off', 'mesh' => 'Match Mesh']];
+        $this->pathDialog = new ToolForm('Create ' . $type, $fields, function (array $set) use ($type, $terrain, $parent): ?string {
+            $minimum = $terrain ? 2 : 1;
+            $maximum = $terrain ? 129 : 128;
+            $samples = filter_var($set['samples'], FILTER_VALIDATE_INT, ['options' => ['min_range' => $minimum, 'max_range' => $maximum]]);
+            if ($samples === false) {
+                throw new RuntimeException("Choose a whole number from $minimum to $maximum.");
+            }
+            if ($terrain && (!is_numeric($set['spacing']) || !is_numeric($set['height'])
+                || (float) $set['spacing'] > 1.0e6 || (float) $set['height'] > 1.0e6)) {
+                throw new RuntimeException('Enter finite spacing and height values.');
+            }
+            $mesh = $terrain ? Mesh::terrain($samples, (float) $set['spacing'], (float) $set['height'], $set['shape']) : Mesh::plane($samples);
+            $node = new MeshInstance3D($mesh, $this->active->nextObjectName($type));
+            if ($terrain) {
+                $node->position = new Vec3(0, -1.65, 0);
+            }
+            $nodes = [[$node, null]];
+            if ($set['collision'] === 'mesh') {
+                $nodes[] = [new StaticBody3D(null, 'Static Collision', $mesh, CollisionShape::Mesh), $node];
+            }
+            $this->addBranch($node, $nodes, $parent);
+            return null;
+        }, 'Create');
     }
 
     private function enableFog(): void
@@ -298,23 +359,26 @@ final class SceneEditor
         ));
     }
 
-    private function addAnimatedRig(string $name): void
+    private function addAnimatedRig(string $name, ?Entity $parent): void
     {
         [$root, $nodes] = RigExample::create($name);
-        $root->position = $this->availableMeshPosition($this->cubeMesh);
-        $root->position->y = 0.0;
-        $this->addBranch($root, $nodes);
+        if ($parent === null) {
+            $root->position = $this->availableMeshPosition($this->cubeMesh);
+            $root->position->y = 0.0;
+        }
+        $this->addBranch($root, $nodes, $parent);
     }
 
     /** @param list<array{Entity, ?Entity}> $nodes */
-    private function addBranch(Entity $root, array $nodes): void
+    private function addBranch(Entity $root, array $nodes, ?Entity $parent = null): void
     {
         $scene = $this->active->scene;
-        $add = function () use ($scene, $nodes, $root): void {
-            foreach ($nodes as [$node, $parent]) {
+        $add = function () use ($scene, $nodes, $root, $parent): void {
+            foreach ($nodes as [$node, $nodeParent]) {
                 $scene->add($node);
-                if ($parent !== null) {
-                    $scene->reparent($node, $parent);
+                $nodeParent = $node === $root ? $parent ?? $nodeParent : $nodeParent;
+                if ($nodeParent !== null) {
+                    $scene->reparent($node, $nodeParent);
                 }
             }
             $this->selectObject($root);
@@ -410,6 +474,22 @@ final class SceneEditor
             $this->createInheritedScene();
         } elseif ($action === ProjectAction::SetGravity) {
             $this->editGravity();
+        } elseif ($action === ProjectAction::PhysicsQuery) {
+            $this->editPhysicsQuery($this->active->selected);
+        } elseif ($action === ProjectAction::PlayerControls) {
+            $this->editPlayerControls();
+        } elseif ($action === ProjectAction::OverlayTheme) {
+            $this->editOverlayTheme();
+        } elseif ($action === ProjectAction::Environment) {
+            $this->editEnvironment();
+        } elseif ($action === ProjectAction::InterfaceFont) {
+            $this->editInterfaceFont();
+        } elseif ($action === ProjectAction::Undo) {
+            $this->undoEdit();
+        } elseif ($action === ProjectAction::Redo) {
+            $this->redoEdit();
+        } elseif ($action === ProjectAction::Profiler) {
+            $this->profilerVisible = !$this->profilerVisible;
         } elseif ($action === ProjectAction::AudioBuses) {
             $this->pathDialog = new AudioBusEditor($this->audioBuses, function (AudioBuses $buses): void {
                 if ($buses->definition() !== $this->audioBuses->definition()) {
@@ -419,6 +499,38 @@ final class SceneEditor
                 }
             });
         }
+    }
+
+    private function editInterfaceFont(): void
+    {
+        $current = $this->interfaceFont->choice();
+        $choices = ['pixel' => 'Original Pixel Font', 'system' => 'System Sans Serif', 'mono' => 'System Monospace'];
+        if (isset($choices[$current])) {
+            $choices[$current] .= ' / Current';
+        }
+        $custom = !isset($choices[$current]);
+        $choices['file'] = $custom ? 'Custom Font / ' . basename($current) : 'Choose Custom Font...';
+        $this->pathDialog = new AnimationChoice('Editor Interface Font', $choices, function (string $choice) use ($custom, $current): void {
+            if ($choice !== 'file') {
+                $this->interfaceFont->apply($choice);
+                return;
+            }
+            $path = $custom ? $current : '';
+            $notice = '';
+            if (MacFilePicker::isAvailable()) {
+                try {
+                    $selected = MacFilePicker::choose('Choose a TTF or OTF interface font', $custom ? dirname($path) : null);
+                    if ($selected !== null) {
+                        $this->interfaceFont->apply($selected);
+                    }
+                    return;
+                } catch (RuntimeException $exception) {
+                    $notice = $exception->getMessage();
+                }
+            }
+            $this->pathDialog = new TextDialog('Custom Interface Font', 'Path to a TTF or OTF font', 'Apply',
+                $this->interfaceFont->apply(...), path: $path, notice: $notice, errorTitle: 'Interface Font Error');
+        });
     }
 
     private function editGravity(): void
@@ -445,6 +557,125 @@ final class SceneEditor
             $apply($after);
             $this->recordEdit(new SceneEdit(fn () => $apply($before), fn () => $apply($after)));
         }, path: sprintf('%.7g, %.7g, %.7g', $before->x, $before->y, $before->z));
+    }
+
+    private function editPlayerControls(): void
+    {
+        $scene = $this->activeScene();
+        $before = $scene->firstPerson;
+        $settings = $before ?? new FirstPersonSettings();
+        $mode = $before === null ? 'script' : ($before->enabled ? 'first-person' : 'disabled');
+        $switches = ['off' => 'Off', 'on' => 'On'];
+        $this->pathDialog = new ToolForm('Scene Player Controls', [
+            'mode' => ['Controller', $mode, ['script' => 'Use PHP Scripts', 'first-person' => 'Built-in First Person', 'disabled' => 'Disabled']],
+            'jump' => ['Jump and Gravity', $settings->jumpEnabled ? 'on' : 'off', $switches],
+            'body' => ['Move Camera Parent Body', $settings->moveParentBody ? 'on' : 'off', $switches],
+            'speed' => ['Movement Speed', AnimationUi::number($settings->speed), 'World units per second'],
+            'sensitivity' => ['Mouse Sensitivity', AnimationUi::number($settings->sensitivity), 'Positive multiplier'],
+        ], function (array $set) use ($scene, $before): ?string {
+            $after = null;
+            if ($set['mode'] !== 'script') {
+                if (!is_numeric($set['speed']) || !is_numeric($set['sensitivity'])
+                    || (float) $set['speed'] > 3.4e38 || (float) $set['sensitivity'] > 3.4e38) {
+                    throw new RuntimeException('Enter positive finite movement and sensitivity values.');
+                }
+                $after = new FirstPersonSettings($set['mode'] === 'first-person', $set['jump'] === 'on', $set['body'] === 'on',
+                    (float) $set['speed'], (float) $set['sensitivity']);
+            }
+            if ($scene->firstPerson?->record() !== $after?->record()) {
+                $scene->firstPerson = $after;
+                $this->recordEdit(new SceneEdit(static fn () => $scene->firstPerson = $before, static fn () => $scene->firstPerson = $after));
+            }
+            return null;
+        });
+    }
+
+    private function editOverlayTheme(): void
+    {
+        $scene = $this->activeScene();
+        $before = $scene->overlayTheme;
+        $theme = $before ?? new Theme();
+        $fields = ['mode' => ['Theme', 'custom', ['custom' => 'Custom Theme', 'default' => 'Game Default']]];
+        foreach (['face' => 'Surface', 'hover' => 'Hover', 'accent' => 'Accent', 'text' => 'Text', 'muted' => 'Disabled Text'] as $key => $label) {
+            $fields[$key] = [$label . ' RGBA', implode(', ', $theme->{$key}), 'Four whole-number channels from 0 to 255'];
+        }
+        $fields['radius'] = ['Corner Radius', AnimationUi::number($theme->radius), 'Radius in pixels'];
+        $fields['textPixelSize'] = ['Text Pixel Size', (string) $theme->textPixelSize, 'Whole number from 1 to 8'];
+        $this->pathDialog = new ToolForm('Scene Overlay Theme', $fields, function (array $set) use ($scene, $before): ?string {
+            $after = null;
+            if ($set['mode'] === 'custom') {
+                $definition = [];
+                foreach (['face', 'hover', 'accent', 'text', 'muted'] as $key) {
+                    $parts = preg_split('/[\s,]+/', trim($set[$key]));
+                    if (count($parts) !== 4 || count(array_filter($parts, ctype_digit(...))) !== 4) {
+                        throw new RuntimeException('Enter four whole-number color channels.');
+                    }
+                    $definition[$key] = array_map(intval(...), $parts);
+                }
+                $radius = $set['radius'];
+                $size = filter_var($set['textPixelSize'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 8]]);
+                if (!is_numeric($radius) || $size === false) {
+                    throw new RuntimeException('Enter a radius and text pixel size from 1 to 8.');
+                }
+                $definition['radius'] = (float) $radius;
+                $definition['textPixelSize'] = $size;
+                $after = Theme::fromRecord($definition);
+            }
+            if ($scene->overlayTheme?->definition() !== $after?->definition()) {
+                $scene->overlayTheme = $after;
+                $this->recordEdit(new SceneEdit(static fn () => $scene->overlayTheme = $before, static fn () => $scene->overlayTheme = $after));
+            }
+            return null;
+        });
+    }
+
+    private function editEnvironment(): void
+    {
+        $scene = $this->activeScene();
+        $before = $scene->lighting;
+        $volume = $before?->lightingVolume();
+        $blend = $before?->skyBlend();
+        $this->pathDialog = new ToolForm('Environment Options', [
+            'volume' => ['Lighting Volume', $volume === null ? 'off' : 'on', ['off' => 'Off', 'on' => 'On']],
+            'min' => ['Volume Minimum', $volume === null ? '-2, 0, -2' : self::formatVector($volume[0]->minimum), 'World X, Y and Z'],
+            'max' => ['Volume Maximum', $volume === null ? '2, 3, 2' : self::formatVector($volume[0]->maximum), 'World X, Y and Z'],
+            'brightness' => ['Volume Brightness', AnimationUi::number($volume[1] ?? 1.0), 'Brightness multiplier from 0 to 1'],
+            'sky' => ['Second Sky Image', $blend[0] ?? '', 'HDR or image path. Blank clears the blend.'],
+            'weight' => ['Sky Blend Weight', AnimationUi::number($blend[1] ?? 0.5), 'Blend weight from 0 to 1'],
+        ], function (array $set) use ($scene, $before): ?string {
+            $after = $before === null ? new GlobalLighting() : clone $before;
+            $box = null;
+            if ($set['volume'] === 'on') {
+                $box = new Bounds3D(self::toolVector($set['min']), self::toolVector($set['max']));
+                if (!$box->hasVolume()) {
+                    throw new RuntimeException('The minimum must be below the maximum on every axis.');
+                }
+            }
+            $brightness = self::unitInterval($set['brightness']);
+            $weight = self::unitInterval($set['weight']);
+            $path = $set['sky'] === '' ? null : AssetPath::absolute($set['sky'], $this->project?->directory ?? (getcwd() ?: __DIR__));
+            if ($path !== null) {
+                TextureImage::loadSky($path);
+            }
+            $after->setLightingVolume($box, $brightness);
+            $after->setSkyBlend($path, $weight);
+            $apply = function (?GlobalLighting $lighting) use ($scene): void {
+                $scene->lighting = $lighting;
+                $this->inspector->setLighting($lighting);
+            };
+            $apply($after);
+            $this->recordEdit(new SceneEdit(fn () => $apply($before), fn () => $apply($after)));
+            return null;
+        });
+    }
+
+    private static function unitInterval(string $text): float
+    {
+        $value = (float) $text;
+        if (!is_numeric($text) || !is_finite($value) || $value < 0.0 || $value > 1.0) {
+            throw new RuntimeException('Choose brightness and blend weights from 0 to 1.');
+        }
+        return $value;
     }
 
     private function editGameScript(): void
@@ -603,12 +834,17 @@ final class SceneEditor
 
     private function updateRuntime(Input $input, float $deltaTime): void
     {
-        if ($input->wasPressed(GLFW_KEY_ESCAPE) || $input->wasPressed(GLFW_KEY_F8) || $this->runtimeStopClicked($input)) {
+        $control = $this->runtimeButtonClicked($input);
+        if ($input->wasPressed(GLFW_KEY_ESCAPE) || $input->wasPressed(GLFW_KEY_F8) || $control === 'stop') {
             $this->stopRuntime($input);
             return;
         }
         try {
-            if ($input->wasPressed(GLFW_KEY_F6)) {
+            if ($control === 'profiler') {
+                $this->profilerVisible = !$this->profilerVisible;
+                return;
+            }
+            if ($input->wasPressed(GLFW_KEY_F6) || $control === 'pause') {
                 $this->runtimePaused = !$this->runtimePaused;
                 $this->runtime->setAudioPaused($this->runtimePaused);
                 if ($this->runtimePaused) {
@@ -617,9 +853,15 @@ final class SceneEditor
                 } elseif ($this->captureOnResume) {
                     $input->setMouseCaptured(true);
                 }
+                if ($control === 'pause') {
+                    return;
+                }
             }
-            if ($this->runtimePaused && !$input->wasPressed(GLFW_KEY_F7)) {
+            if ($this->runtimePaused && !$input->wasPressed(GLFW_KEY_F7) && $control !== 'step') {
                 return;
+            }
+            if ($control === 'step') {
+                $input->endFrame();
             }
             $this->runtime->update($input, $this->runtimePaused ? 1.0 / 60.0 : $deltaTime);
             if ($this->runtime->quitRequested()) {
@@ -635,18 +877,19 @@ final class SceneEditor
         }
     }
 
-    private function runtimeStopClicked(Input $input): bool
+    private function runtimeButtonClicked(Input $input): ?string
     {
         if ($input->isMouseCaptured() || (!$this->runtimePaused && $this->runtime->hasVisibleOverlay())) {
-            return false;
+            return null;
         }
-        [$left, $top, $width, $height] = self::STOP_BUTTON;
         foreach ($input->mousePresses(GLFW_MOUSE_BUTTON_LEFT) as [$x, $y]) {
-            if ($x >= $left && $x < $left + $width && $y >= $top && $y < $top + $height) {
-                return true;
+            foreach (self::PLAY_BUTTONS as $action => $bounds) {
+                if (($action !== 'step' || $this->runtimePaused) && AnimationUi::hit($bounds, $x, $y)) {
+                    return $action;
+                }
             }
         }
-        return false;
+        return null;
     }
 
     private function stopRuntime(Input $input): void
@@ -682,7 +925,12 @@ final class SceneEditor
         return $this->overlayEditor === null && !($this->runtime?->hasVisibleOverlay() ?? false);
     }
 
-    private function addCamera(): void
+    public function showProfiler(): bool
+    {
+        return $this->profilerVisible;
+    }
+
+    private function addCamera(?Entity $parent = null): void
     {
         $this->finishPointerGesture();
         $scene = $this->activeScene();
@@ -693,7 +941,7 @@ final class SceneEditor
         $camera = new Camera($this->active->nextObjectName('Camera'));
         $camera->position = $scene->cameraPosition + $forward * $distance + $right * ($distance * 0.23);
         $camera->aimAt($scene->cameraTarget);
-        $this->addEntity($camera);
+        $this->addEntity($camera, parent: $parent);
         $this->selectObject($camera);
     }
 
@@ -746,6 +994,7 @@ final class SceneEditor
         $this->scenes[] = new EditorScene("Scene $number", self::emptySceneLike($this->sceneDefaults));
         $this->markDirty();
         $this->switchScene(array_key_last($this->scenes));
+        $this->sceneRowFocused = true;
     }
 
     private function createInheritedScene(): void
@@ -762,12 +1011,14 @@ final class SceneEditor
         $this->scenes[] = new EditorScene($name, $scene);
         $this->markDirty();
         $this->switchScene(array_key_last($this->scenes));
+        $this->sceneRowFocused = true;
     }
 
     private function selectScene(int $index): void
     {
         if (!$this->choosingInstance) {
             $this->switchScene($index);
+            $this->sceneRowFocused = true;
             return;
         }
 
@@ -777,17 +1028,141 @@ final class SceneEditor
             return;
         }
         try {
-            $composer = new SceneComposer($this->projectScenes());
-            $composer->checkInstance($source->name, $this->active->name);
-            $name = $this->active->nextObjectName($source->name);
-            $instance = new SceneInstance3D($source->name, $name);
-            $this->addEntity($instance);
-            $this->refreshSceneLinks();
-            $this->selectObject($instance);
-            $this->notice = 'Instanced ' . $source->name;
+            $this->addSceneInstance($source->name);
         } catch (RuntimeException $exception) {
             $this->notice = $exception->getMessage();
         }
+    }
+
+    private function checkInstanceSource(string $source): void
+    {
+        (new SceneComposer($this->projectScenes()))->checkInstance($source, $this->active->name);
+    }
+
+    private function addSceneInstance(string $source, ?Entity $parent = null): void
+    {
+        $this->checkInstanceSource($source);
+        $instance = new SceneInstance3D($source, $this->active->nextObjectName($source));
+        $this->addEntity($instance, parent: $parent);
+        $this->refreshSceneLinks();
+        $this->selectObject($instance);
+        $this->notice = 'Instanced ' . $source;
+    }
+
+    private function openSceneContextMenu(float $x, float $y): void
+    {
+        $count = count($this->scenes);
+        $index = $this->sceneSidebar->sceneAt($x, $y, $count);
+        $node = $this->sceneSidebar->objectAt($x, $y, $count, $this->active);
+        $parent = $node?->originScene === null ? $node : null;
+        $this->toolbar->closeMenu();
+        $this->choosingInstance = false;
+        $this->choosingParent = false;
+        $actions = [];
+        if ($index !== null) {
+            $this->selectScene($index);
+            $target = $this->active;
+            $actions['Delete Scene'] = fn () => $this->confirmDeleteScene($target);
+        } else {
+            $this->selectObject($node);
+        }
+        $addLabel = match (true) {
+            $parent !== null => 'Add Child Node...',
+            $node !== null => 'Add Node at Root...',
+            default => 'Add Node...',
+        };
+        $this->pathDialog = new SceneContextMenu($x, $y, [
+            $addLabel => fn () => $this->chooseSceneNode($parent),
+        ] + $actions);
+    }
+
+    private function chooseSceneNode(?Entity $parent): void
+    {
+        $this->pathDialog = new AnimationChoice($parent === null ? 'Add Node' : 'Add Child Node / ' . $parent->name,
+            EditorToolbar::nodeChoices(), function (string $type) use ($parent): void {
+                match ($type) {
+                    'Cube' => $this->selectObject($this->addMesh($this->cubeMesh, 'Cube', parent: $parent)),
+                    'Camera' => $this->addCamera($parent),
+                    'Node3D' => $this->addNode($parent),
+                    'Import Asset', 'SkinnedMesh3D' => $this->chooseAsset($parent, skinned: $type === 'SkinnedMesh3D'),
+                    'SceneInstance3D' => $this->chooseSceneSource($parent),
+                    default => $this->addSceneNode($type, $parent),
+                };
+            });
+    }
+
+    private function chooseSceneSource(?Entity $parent): void
+    {
+        $choices = [];
+        foreach ($this->scenes as $index => $scene) {
+            if ($scene !== $this->active) {
+                $choices[$index] = $scene->name;
+            }
+        }
+        if ($choices === []) {
+            throw new RuntimeException('Create a second scene to instance it here.');
+        }
+        $this->pathDialog = new AnimationChoice('Choose a Scene to Instance', $choices,
+            fn (string $index) => $this->addSceneInstance($this->scenes[(int) $index]->name, $parent));
+    }
+
+    private function confirmDeleteScene(EditorScene $target): void
+    {
+        $this->finishPointerGesture();
+        if (count($this->scenes) === 1) {
+            $this->pathDialog = new MessageDialog('Cannot Delete Scene', 'The project needs at least one scene.');
+            return;
+        }
+        $links = [];
+        $actions = [];
+        foreach ($this->scenes as $entry) {
+            if ($entry === $target) {
+                continue;
+            }
+            if ($entry->scene->baseScene === $target->name) {
+                $links[$entry->name] = true;
+            }
+            foreach ($entry->scene->authoredEntities() as $node) {
+                if ($node instanceof SceneInstance3D && $node->sourceScene === $target->name) {
+                    $links[$entry->name] = true;
+                }
+                foreach ($node->visualRules() as $rule) {
+                    if (in_array($rule->action, ['switch', 'spawn'], true) && $rule->value === $target->name) {
+                        $actions[$entry->name] = true;
+                    }
+                }
+                if ($node instanceof CanvasLayer) {
+                    foreach ($node->definition()['widgets'] as $widget) {
+                        if ($widget['action'] === 'scene' && $widget['target'] === $target->name) {
+                            $actions[$entry->name] = true;
+                        }
+                    }
+                }
+            }
+        }
+        if ($links !== []) {
+            $this->pathDialog = new MessageDialog('Cannot Delete Scene',
+                $target->name . ' is an inheritance or instance source for ' . implode(', ', array_keys($links)) . '. Remove those links first.');
+            return;
+        }
+        $message = 'Delete "' . $target->name . '" and its nodes from the project?';
+        if ($actions !== []) {
+            $message .= "\n\nRetarget the visual events or overlay buttons in " . implode(', ', array_keys($actions)) . ' that use this scene.';
+        }
+        $this->pathDialog = new MessageDialog('Delete Scene', $message, fn () => $this->deleteScene($target));
+    }
+
+    private function deleteScene(EditorScene $target): void
+    {
+        $index = array_search($target, $this->scenes, true);
+        $start = $this->scenes[$this->startScene];
+        array_splice($this->scenes, $index, 1);
+        $replacement = min($index, count($this->scenes) - 1);
+        $this->startScene = $target === $start ? $replacement : array_search($start, $this->scenes, true);
+        $this->switchScene($target === $this->active ? $replacement : array_search($this->active, $this->scenes, true));
+        $this->sceneRowFocused = false;
+        $this->markDirty();
+        $this->notice = 'Deleted scene ' . $target->name;
     }
 
     private function openSourceScene(Entity $node): void
@@ -821,6 +1196,8 @@ final class SceneEditor
         $scene->gravity = $source->gravity->copy();
         $scene->showGrid = $source->showGrid;
         $scene->lighting = $source->lighting === null ? null : clone $source->lighting;
+        $scene->firstPerson = $source->firstPerson;
+        $scene->overlayTheme = $source->overlayTheme === null ? null : clone $source->overlayTheme;
 
         return $scene;
     }
@@ -845,6 +1222,7 @@ final class SceneEditor
 
     private function selectObject(?Entity $entity): void
     {
+        $this->sceneRowFocused = false;
         $this->inspector->cancelEdit();
         if ($this->choosingParent) {
             $this->choosingParent = false;
@@ -1074,6 +1452,231 @@ final class SceneEditor
             path: implode(', ', $previous),
             placeholder: 'Example  enemies, props',
         );
+    }
+
+    private function editNodeTools(Entity $node): void
+    {
+        $tools = ['events' => 'Visual Events (' . count($node->visualRules()) . ')', 'query' => 'Test Physics Query from This Node',
+            'delete' => 'Delete Selected Node'];
+        if ($node instanceof MeshInstance3D) {
+            $tools['lod'] = 'Mesh LOD Levels (' . count($node->lods()) . ')';
+        }
+        if ($node instanceof GPUParticles3D) {
+            $tools['style'] = 'Particle Style / ' . ucfirst($node->style->value);
+            $tools['color'] = 'Particle Color';
+        }
+        if ($node instanceof Camera) {
+            $tools['fov'] = 'Camera Field of View';
+        }
+        if ($node instanceof RigidBody3D) {
+            $tools['velocity'] = 'Initial Linear Velocity';
+        }
+        if ($node instanceof Light3D) {
+            $tools['volume'] = 'Limit to Lighting Volume / ' . ($node->limitToLightingVolume ? 'On' : 'Off');
+        }
+        $this->pathDialog = new AnimationChoice('Node Tools / ' . $node->name, $tools, function (string $tool) use ($node): void {
+            match ($tool) {
+                'events' => $this->editVisualEvents($node),
+                'query' => $this->editPhysicsQuery($node),
+                'delete' => $this->deleteSelected(),
+                'lod' => $this->editLods($node),
+                'style' => $this->pathDialog = new AnimationChoice('Choose Particle Style',
+                    ['point' => 'Point', 'flame' => 'Flame', 'ember' => 'Ember'],
+                    fn (string $style) => $this->changeToolProperty($node, 'style', ParticleStyle::from($style))),
+                'color' => $this->editParticleColor($node),
+                'fov' => $this->pathDialog = AnimationUi::numericField('Field of View', 'Vertical angle in degrees', $node->fieldOfView,
+                    function (float $value) use ($node): void {
+                        if ($value <= 0.0 || $value >= 180.0) {
+                            throw new RuntimeException('Choose an angle between 0 and 180.');
+                        }
+                        $this->changeToolProperty($node, 'fieldOfView', $value);
+                    }),
+                'velocity' => $this->editInitialVelocity($node),
+                'volume' => $this->changeToolProperty($node, 'limitToLightingVolume', !$node->limitToLightingVolume),
+            };
+        });
+    }
+
+    private function editVisualEvents(Entity $node): void
+    {
+        $scenes = array_map(static fn (EditorScene $scene): string => $scene->name, $this->scenes);
+        $this->pathDialog = new VisualEventEditor($this->activeScene(), $node, $scenes, array_keys($this->inputMap->actions()),
+            function (array $rules) use ($node): void {
+                $before = $node->visualRules();
+                $records = static fn (array $rules): array => array_map(static fn (VisualRule $rule): array => $rule->record(), $rules);
+                if ($records($before) !== $records($rules)) {
+                    $node->setVisualRules($rules);
+                    $this->recordEdit(new SceneEdit(fn () => $node->setVisualRules($before), fn () => $node->setVisualRules($rules)));
+                }
+            });
+    }
+
+    private function changeToolProperty(Entity $node, string $property, mixed $value): void
+    {
+        $before = $node->{$property};
+        if ($before === $value) {
+            return;
+        }
+        $apply = static function (mixed $next) use ($node, $property): void {
+            $node->{$property} = $next instanceof Vec3 ? $next->copy() : $next;
+        };
+        $apply($value);
+        $this->recordEdit(new SceneEdit(fn () => $apply($before), fn () => $apply($value)));
+    }
+
+    private function editParticleColor(GPUParticles3D $node): void
+    {
+        $this->pathDialog = new TextDialog('Particle Color', 'Red, green and blue from 0 to 1', 'Apply',
+            function (string $text) use ($node): void {
+                $color = self::toolVector($text);
+                $rgb = [$color->x, $color->y, $color->z];
+                if (min($rgb) < 0.0 || max($rgb) > 1.0) {
+                    throw new RuntimeException('Choose color channels from 0 to 1.');
+                }
+                $this->changeToolProperty($node, 'color', $rgb);
+            }, path: implode(', ', $node->color));
+    }
+
+    private function editInitialVelocity(RigidBody3D $node): void
+    {
+        $velocity = $node->linearVelocity;
+        $this->pathDialog = new TextDialog('Initial Linear Velocity', 'World X, Y and Z in units per second', 'Apply',
+            fn (string $text) => $this->changeToolProperty($node, 'linearVelocity', self::toolVector($text)),
+            path: self::formatVector($velocity));
+    }
+
+    private function editLods(MeshInstance3D $node): void
+    {
+        $labels = ['add' => '+ Add a Level'];
+        foreach ($node->lods() as $index => [$distance, $mesh]) {
+            $labels[$index] = 'At ' . AnimationUi::number($distance) . ' units / ' . intdiv(count($mesh->vertices), 18) . ' triangles';
+        }
+        $this->pathDialog = new AnimationChoice('Mesh LOD Levels / ' . $node->name, $labels, function (string $selection) use ($node): void {
+            if ($selection === 'add') {
+                $this->chooseLodMesh($node, null);
+                return;
+            }
+            $index = (int) $selection;
+            $this->pathDialog = new AnimationChoice('Edit Mesh LOD', ['distance' => 'Change Distance', 'mesh' => 'Choose Mesh', 'remove' => 'Remove Level'],
+                function (string $action) use ($node, $index): void {
+                    [$distance, $mesh] = $node->lods()[$index];
+                    if ($action === 'remove') {
+                        $levels = $node->lods();
+                        array_splice($levels, $index, 1);
+                        $this->applyLods($node, $levels);
+                    } elseif ($action === 'mesh') {
+                        $this->chooseLodMesh($node, $index);
+                    } else {
+                        $this->editLodDistance($node, $mesh, $index, $distance);
+                    }
+                });
+        });
+    }
+
+    private function chooseLodMesh(MeshInstance3D $node, ?int $index): void
+    {
+        $labels = ['cube' => 'Cube', 'plane' => 'Plane'];
+        $meshes = ['cube' => $this->cubeMesh, 'plane' => Mesh::plane()];
+        foreach ($this->activeScene()->tree() as [$candidate]) {
+            if ($candidate instanceof MeshInstance3D && $candidate !== $node) {
+                $key = spl_object_id($candidate);
+                $meshes[$key] = $candidate->mesh;
+                $path = $this->activeScene()->pathTo($candidate);
+                $labels[$key] = $candidate->name . ($path === null ? '' : ' / ' . $path);
+            }
+        }
+        $distance = $index === null ? (($node->lods()[count($node->lods()) - 1][0] ?? 0.0) + 15.0) : $node->lods()[$index][0];
+        $this->pathDialog = new AnimationChoice('Choose a Mesh Resource', $labels,
+            fn (string $key) => $this->editLodDistance($node, $meshes[$key], $index, $distance));
+    }
+
+    private function editLodDistance(MeshInstance3D $node, Mesh $mesh, ?int $index, float $distance): void
+    {
+        $this->pathDialog = AnimationUi::numericField('LOD Start Distance', 'Camera distance in world units', $distance,
+            function (float $distance) use ($node, $mesh, $index): void {
+                if ($distance <= 0.0) {
+                    throw new RuntimeException('Choose a positive start distance.');
+                }
+                $levels = $node->lods();
+                foreach ($levels as $i => [$existing]) {
+                    if ($index !== $i && $existing === $distance) {
+                        throw new RuntimeException('A level already starts at this distance.');
+                    }
+                }
+                $levels[$index ?? count($levels)] = [$distance, $mesh];
+                $this->applyLods($node, $levels);
+            });
+    }
+
+    private function applyLods(MeshInstance3D $node, array $levels): void
+    {
+        $before = $node->lods();
+        $node->setLods($levels);
+        $after = $node->lods();
+        if ($before !== $after) {
+            $this->recordEdit(new SceneEdit(fn () => $node->setLods($before), fn () => $node->setLods($after)));
+        }
+        $this->editLods($node);
+    }
+
+    private static function toolVector(string $text): Vec3
+    {
+        try {
+            return VisualRule::vector($text);
+        } catch (InvalidArgumentException $error) {
+            throw new RuntimeException($error->getMessage(), previous: $error);
+        }
+    }
+
+    private static function formatVector(Vec3 $vector): string
+    {
+        return implode(', ', array_map(AnimationUi::number(...), [$vector->x, $vector->y, $vector->z]));
+    }
+
+    private function editPhysicsQuery(?Entity $node): void
+    {
+        $scene = $this->activeScene();
+        $origin = $node?->worldPosition() ?? $scene->cameraPosition;
+        $this->physicsGuide = null;
+        $fields = [
+            'shape' => ['Query', 'ray', ['ray' => 'Ray Cast', 'box' => 'Box Cast', 'overlap' => 'Box Overlap']],
+            'origin' => ['World Origin', self::formatVector($origin), 'X, Y and Z'],
+            'motion' => ['Cast Offset', '0, -6, 0', 'World offset X, Y and Z'],
+            'extent' => ['Box Half Extents', '0.5, 0.5, 0.5', 'Positive X, Y and Z half sizes'],
+            'mask' => ['Collision Mask', (string) CollisionObject3D::ALL_LAYERS, '32-bit collision mask'],
+            'areas' => ['Include Areas', 'no', ['no' => 'No', 'yes' => 'Yes']],
+        ];
+        $this->pathDialog = new ToolForm('Physics Queries', $fields, function (array $set) use ($scene, $node): string {
+            $start = self::toolVector($set['origin']);
+            $motion = $set['shape'] === 'overlap' ? new Vec3() : self::toolVector($set['motion']);
+            $mask = filter_var($set['mask'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => CollisionObject3D::ALL_LAYERS]]);
+            if ($mask === false) {
+                throw new RuntimeException('Enter a 32-bit collision mask.');
+            }
+            $query = $scene->physicsQueries();
+            $exclude = $node instanceof CollisionObject3D ? [$node] : [];
+            $areas = $set['areas'] === 'yes';
+            $box = null;
+            $end = $start + $motion;
+            if ($set['shape'] !== 'ray') {
+                $extent = self::toolVector($set['extent']);
+                if (min($extent->x, $extent->y, $extent->z) <= 0.0) {
+                    throw new RuntimeException('Use positive box half extents.');
+                }
+                $box = new Bounds3D($start - $extent, $start + $extent);
+            }
+            if ($set['shape'] === 'overlap') {
+                $hits = $query->overlapBox($box, $mask, $exclude, $areas);
+                $this->physicsGuide = [$start, $start, $box, null, null, null];
+                $labels = array_map(static fn (Entity $hit): string => $hit->name, $hits);
+                return count($hits) . ' overlaps' . ($labels === [] ? '' : "\n" . implode(', ', $labels));
+            }
+            $hit = $box === null ? $query->raycast($start, $end, $mask, $exclude, $areas)
+                : $query->castBox($box, $motion, $mask, $exclude, $areas);
+            $this->physicsGuide = [$start, $end, $box, $box?->translated($motion * ($hit?->fraction ?? 1.0)), $hit?->position, $hit?->normal];
+            return $hit === null ? 'No collision' : 'Hit ' . $hit->collider->name
+                . "\nPosition " . self::formatVector($hit->position) . "\nNormal " . self::formatVector($hit->normal);
+        }, 'Test', docked: true);
     }
 
     private function editTriggers(Area3D $area): void
@@ -1397,16 +2000,18 @@ final class SceneEditor
         return array_values($changes);
     }
 
-    private function addMesh(Mesh $mesh, string $name, bool $recordHistory = true, ?Vec3 $placement = null): Entity
+    private function addMesh(Mesh $mesh, string $name, bool $recordHistory = true, ?Vec3 $placement = null, ?Entity $parent = null): Entity
     {
         if ($recordHistory) {
             $this->finishPointerGesture();
         }
 
         $entity = new MeshInstance3D($mesh, $this->active->nextObjectName($name));
-        $entity->position = $placement === null ? $this->availableMeshPosition($mesh)
-            : $this->placeModel($placement, new Bounds3D(new Vec3(...$mesh->minimum), new Vec3(...$mesh->maximum)));
-        $this->addEntity($entity, $recordHistory);
+        if ($parent === null) {
+            $entity->position = $placement === null ? $this->availableMeshPosition($mesh)
+                : $this->placeModel($placement, new Bounds3D(new Vec3(...$mesh->minimum), new Vec3(...$mesh->maximum)));
+        }
+        $this->addEntity($entity, $recordHistory, $parent);
 
         return $entity;
     }
@@ -1435,47 +2040,61 @@ final class SceneEditor
         return $position;
     }
 
-    private function addEntity(Entity $entity, bool $recordHistory = true): void
+    private function addEntity(Entity $entity, bool $recordHistory = true, ?Entity $parent = null): void
     {
         $scene = $this->activeScene();
         $scene->add($entity);
+        if ($parent !== null) {
+            $scene->reparent($entity, $parent);
+        }
         if ($recordHistory) {
             $index = iterator_count($scene->entities()) - 1;
             $transform = TransformSnapshot::capture($entity);
             $this->recordEdit(new SceneEdit(
                 fn () => $this->removeEntity($entity),
-                function () use ($entity, $index, $transform): void {
-                    $this->activeScene()->add($entity, $index);
+                function () use ($scene, $entity, $index, $parent, $transform): void {
+                    if ($entity instanceof SceneInstance3D) {
+                        $this->checkInstanceSource($entity->sourceScene);
+                    }
+                    $scene->add($entity, $index);
+                    if ($parent !== null) {
+                        $scene->reparent($entity, $parent);
+                    }
                     $this->applyTransform($entity, $transform);
                 },
             ));
         }
     }
 
-    private function chooseAsset(): void
+    private function chooseAsset(?Entity $parent = null, bool $skinned = false): void
     {
         $directory = $this->project?->directory ?? (getcwd() ?: __DIR__);
         $notice = '';
+        $title = $skinned ? 'Import Skinned Mesh' : 'Import Asset';
+        $formats = $skinned ? 'glTF, GLB, DAE or BLEND' : 'OBJ, glTF, GLB, DAE, FBX, BLEND, MTL or XCF';
         if (MacFilePicker::isAvailable()) {
             try {
-                $path = MacFilePicker::choose('Choose a model, MTL material, or XCF texture', $directory);
+                $path = MacFilePicker::choose($title . ' / ' . $formats, $directory);
                 if ($path !== null) {
-                    $this->importAsset($path);
+                    $this->importAsset($path, $parent, $skinned);
                 }
                 return;
             } catch (RuntimeException $error) {
                 $notice = $error->getMessage();
             }
         }
-        $this->pathDialog = new TextDialog('Import Asset', 'OBJ, glTF, GLB, DAE, FBX, BLEND, MTL or XCF', 'Import',
-            fn (string $path) => $this->importAsset(AssetPath::absolute($path, $directory)), notice: $notice);
+        $this->pathDialog = new TextDialog($title, $formats, 'Import',
+            fn (string $path) => $this->importAsset(AssetPath::absolute($path, $directory), $parent, $skinned), notice: $notice);
     }
 
-    private function importAsset(string $path): void
+    private function importAsset(string $path, ?Entity $parent = null, bool $skinned = false): void
     {
         $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        if ($skinned && !in_array($extension, ['gltf', 'glb', 'dae', 'blend'], true)) {
+            throw new RuntimeException('Choose a glTF, GLB, DAE, or BLEND model with a skinned mesh.');
+        }
         if (in_array($extension, self::MODEL_EXTENSIONS, true)) {
-            $this->importPaths([$path]);
+            $this->importPaths([$path], parent: $parent, skinned: $skinned);
         } elseif ($extension === 'mtl' || $extension === 'xcf') {
             $this->assignSurfaceAsset($path, $this->active->selected, $extension === 'mtl');
         } else {
@@ -1484,7 +2103,7 @@ final class SceneEditor
     }
 
     /** @param list<string> $paths */
-    private function importPaths(array $paths, ?Vec3 $placement = null): void
+    private function importPaths(array $paths, ?Vec3 $placement = null, ?Entity $parent = null, bool $skinned = false): void
     {
         $this->toolbar->closeMenu();
         $imported = 0;
@@ -1493,7 +2112,7 @@ final class SceneEditor
             try {
                 $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
                 if ($extension === 'obj') {
-                    $warning = $this->importObj($path, $placement);
+                    $warning = $this->importObj($path, $placement, $parent);
                     $error ??= $warning;
                 } elseif (in_array($extension, self::MODEL_EXTENSIONS, true)) {
                     $root = new Node3D($this->active->nextObjectName(basename($path)));
@@ -1502,12 +2121,15 @@ final class SceneEditor
                         ['nodes' => $nodes, 'bounds' => $bounds, 'warning' => $warning] = AssimpImporter::load($path, $directory, $root);
                         $error ??= $warning;
                     } else {
-                        ['nodes' => $nodes, 'bounds' => $bounds] = GltfImporter::loadBranch($path, $root, includeRig: false);
+                        ['nodes' => $nodes, 'bounds' => $bounds] = GltfImporter::loadBranch($path, $root, includeRig: $skinned);
+                    }
+                    if ($skinned && array_filter($nodes, static fn (array $entry): bool => $entry[0] instanceof SkinnedMesh3D) === []) {
+                        throw new RuntimeException('This model has no skinned mesh.');
                     }
                     if ($placement !== null) {
                         $root->position = $bounds === null ? $placement : $this->placeModel($placement, $bounds);
                     }
-                    $this->addBranch($root, $nodes);
+                    $this->addBranch($root, $nodes, $parent);
                 } else {
                     throw new RuntimeException('Choose an OBJ, glTF, GLB, DAE, FBX, or BLEND file.');
                 }
@@ -1523,13 +2145,13 @@ final class SceneEditor
         }
     }
 
-    private function importObj(string $path, ?Vec3 $placement = null): ?string
+    private function importObj(string $path, ?Vec3 $placement = null, ?Entity $parent = null): ?string
     {
         ['parts' => $parts, 'warning' => $warning] = ObjImporter::loadModel($path, $this->importTexturePath(...));
         $fileName = basename($path);
         if (count($parts) === 1) {
             $part = $parts[0];
-            $node = $this->addMesh($part['mesh'], $fileName, placement: $placement);
+            $node = $this->addMesh($part['mesh'], $fileName, placement: $placement, parent: $parent);
             $node->material = $part['material'];
             $this->selectObject($node);
             return $warning;
@@ -1551,8 +2173,10 @@ final class SceneEditor
             }
         }
         $bounds = new Bounds3D(new Vec3(...$minimum), new Vec3(...$maximum));
-        $root->position = $placement === null ? $this->availableMeshPosition($bounds) : $this->placeModel($placement, $bounds);
-        $this->addBranch($root, $branch);
+        if ($parent === null) {
+            $root->position = $placement === null ? $this->availableMeshPosition($bounds) : $this->placeModel($placement, $bounds);
+        }
+        $this->addBranch($root, $branch, $parent);
         return $warning;
     }
 
@@ -1734,6 +2358,9 @@ final class SceneEditor
 
     public function update(Input $input, float $deltaTime): void
     {
+        if ($input->wasPressed(GLFW_KEY_F3)) {
+            $this->profilerVisible = !$this->profilerVisible;
+        }
         $window = $input->viewportSize();
         [$width, $height] = $window;
         if ($this->exitDialog !== null) {
@@ -1785,11 +2412,12 @@ final class SceneEditor
             $dialog = $this->pathDialog;
             if ($dialog->update($input, $width, $height) && $this->pathDialog === $dialog) {
                 $this->pathDialog = null;
+                $this->physicsGuide = null;
             }
             $this->layout($width, $height);
             $this->updateProjections($window);
         } elseif ($input->wasPressed(GLFW_KEY_ESCAPE)) {
-            if ($this->filePress !== null || $this->sceneSidebar->hasNodePress()) {
+            if ($this->filePress !== null || $this->sceneSidebar->hasNodePress() || $this->sceneSidebar->isResizing()) {
                 $this->finishPointerGesture();
             } elseif ($this->inspector->isEditing()) {
                 $this->inspector->cancelEdit();
@@ -1830,7 +2458,7 @@ final class SceneEditor
         $this->toolbar->movePointer($this->cursorX, $this->cursorY);
 
         $focused = $input->isFocused();
-        if ($focused && $input->scrollY() !== 0.0) {
+        if ($focused && !$this->sceneSidebar->isResizing() && $input->scrollY() !== 0.0) {
             if ($this->toolbar->capturesPointer()) {
                 $this->toolbar->scroll($input->scrollY());
             } elseif ($this->sceneSidebar->capturesPointer($this->cursorX, $this->cursorY)) {
@@ -1839,7 +2467,7 @@ final class SceneEditor
                 $this->inspector->handleScroll($this->cursorX, $this->cursorY, $input->scrollY());
             }
         }
-        if ($focused && $this->filePress === null && !$this->sceneSidebar->hasNodePress() && !$this->inspector->isEditing()
+        if ($focused && $this->filePress === null && !$this->sceneSidebar->hasNodePress() && !$this->sceneSidebar->isResizing() && !$this->inspector->isEditing()
             && $this->drag === null && $this->navigateViews($input, $deltaTime)) {
             $this->updateProjections($window);
         }
@@ -1861,6 +2489,16 @@ final class SceneEditor
             if (!$focused) {
                 continue;
             }
+            if (($event['button'] ?? null) === GLFW_MOUSE_BUTTON_RIGHT && $event['action'] === GLFW_PRESS
+                && $this->sceneSidebar->capturesTree($event['x'], $event['y'])) {
+                $this->inspector->commitEdit();
+                $this->finishPointerGesture();
+                $fileSystem->cancelClick();
+                $this->openSceneContextMenu($event['x'], $event['y']);
+                $this->layout($width, $height);
+                $this->updateProjections($window);
+                return;
+            }
             if ($this->inspector->handleInput($event, $input)) {
                 $this->updateProjections($window);
                 continue;
@@ -1880,6 +2518,13 @@ final class SceneEditor
             ['action' => $action, 'x' => $x, 'y' => $y] = $event;
 
             if ($action === GLFW_RELEASE) {
+                if ($this->sceneSidebar->isResizing()) {
+                    $this->sceneSidebar->resizeTo($x);
+                    $this->sceneSidebar->finishResize();
+                    $this->layout($width, $height);
+                    $this->updateProjections($window);
+                    continue;
+                }
                 if ($this->sceneSidebar->releaseNode($x, $y, count($this->scenes), $this->active)) {
                     $this->layout($width, $height);
                     $this->updateProjections($window);
@@ -1910,6 +2555,7 @@ final class SceneEditor
                 }
                 $this->finishPointerGesture();
             } elseif ($action === GLFW_PRESS) {
+                $this->sceneRowFocused = false;
                 $this->inspector->commitEdit();
                 if (!$this->choosingParent && !$this->choosingInstance) {
                     $this->notice = '';
@@ -1931,7 +2577,7 @@ final class SceneEditor
                 if ($this->sceneSidebar->handlePress($x, $y, count($this->scenes), $this->active,
                     allowDrag: !$this->choosingParent && !$this->choosingInstance)
                     || $this->inspector->handlePress($x, $y, $this->active->selected)) {
-                    if ($file !== null) {
+                    if ($file !== null && !$this->sceneSidebar->isResizing()) {
                         $this->filePress = [$file, $x, $y, false];
                     }
                     if ($this->pathDialog !== null || $this->phpEditor !== null || $this->materialEditor !== null
@@ -1954,6 +2600,10 @@ final class SceneEditor
 
         if (!$focused || !$input->isMouseDown(GLFW_MOUSE_BUTTON_LEFT)) {
             $this->finishPointerGesture();
+        } elseif ($this->sceneSidebar->isResizing()) {
+            $this->sceneSidebar->resizeTo($this->cursorX);
+            $this->layout($width, $height);
+            $this->updateProjections($window);
         } elseif ($this->sceneSidebar->hasNodePress()) {
             $this->sceneSidebar->dragNodeTo($this->cursorX, $this->cursorY);
         } elseif ($this->filePress !== null) {
@@ -1970,8 +2620,11 @@ final class SceneEditor
 
     public function draw(VGContext $context, int $width, int $height): void
     {
-        $this->drawWorkspace($context, $width, $height);
-        $this->exitDialog?->draw($context, $width, $height);
+        $this->interfaceFont->attach($context);
+        Hud::withTextRenderer($this->interfaceFont->draw(...), function () use ($context, $width, $height): void {
+            $this->drawWorkspace($context, $width, $height);
+            $this->exitDialog?->draw($context, $width, $height);
+        });
     }
 
     private function drawWorkspace(VGContext $context, int $width, int $height): void
@@ -1997,17 +2650,15 @@ final class SceneEditor
             return;
         }
         if ($this->runtime !== null) {
-            $this->runtime->drawUi($context, $width, $height);
+            Hud::withTextRenderer(null, fn () => $this->runtime->drawUi($context, $width, $height));
             if (!$this->runtimePaused && $this->runtime->hasVisibleOverlay()) {
                 return;
             }
-            [$left, $top, $buttonWidth, $buttonHeight] = self::STOP_BUTTON;
-            $context->beginPath();
-            $context->roundedRect($left, $top, $buttonWidth, $buttonHeight, 4);
-            $context->fillColori(116, 46, 53, 245);
-            $context->fill();
-            Hud::drawBitmapText($context, 'Stop F8', $left + 21, $top + 10, 2);
-            Hud::drawEditorNotice($context, $this->runtimePaused ? 'Paused   F6 Resume   F7 Step' : 'F6 Pause   F3 Profiler', $width, 36);
+            $labels = ['stop' => 'Stop', 'pause' => $this->runtimePaused ? 'Resume' : 'Pause', 'step' => 'Step', 'profiler' => 'Profiler'];
+            foreach (self::PLAY_BUTTONS as $action => $bounds) {
+                AnimationUi::button($context, $bounds, $labels[$action], $action === 'profiler' && $this->profilerVisible,
+                    $action !== 'step' || $this->runtimePaused);
+            }
             return;
         }
 
@@ -2034,7 +2685,7 @@ final class SceneEditor
         }
         $context->restore();
         $this->inspector->draw($context, $selected, $this->choosingParent);
-        $this->sceneSidebar->draw($context, $this->scenes, $this->active, $this->cursorX, $this->cursorY);
+        $this->sceneSidebar->draw($context, $this->scenes, $this->active, $this->cursorX, $this->cursorY, $this->sceneRowFocused);
         $this->toolbar->draw($context, $width, $this->fourViews, $preview !== null, $this->canPreview(), $selected instanceof Camera);
         if ($this->filePress !== null) {
             [$file, $startX, $startY] = $this->filePress;
@@ -2074,6 +2725,7 @@ final class SceneEditor
                 }
             }
             $this->drawCameras($context, $view);
+            $this->drawPhysicsGuide($context, $view);
             if ($selected !== null && !$selected instanceof CanvasLayer && $selected->originScene === null) {
                 $gizmo = new TransformGizmo($view, $selected, $this->toolbar->mode());
                 $hover = $this->lookCursor !== null || $this->toolbar->capturesPointer()
@@ -2154,9 +2806,9 @@ final class SceneEditor
     {
         $this->toolbar->layout($width, $height);
         $toolbarHeight = $this->toolbar->height();
-        $this->sceneSidebar->layout($width, $height, $toolbarHeight);
         $selected = $this->active->selected;
         $this->inspector->layout($width, $height, $toolbarHeight, $selected, $this->collisionLabel($selected));
+        $this->sceneSidebar->layout($width, $height, $toolbarHeight, $this->inspector->panelWidth());
         $scene = $this->activeScene();
         $scene->viewportLeftInset = $this->sceneSidebar->viewportInset();
         $scene->viewportRightInset = $this->inspector->viewportInset();
@@ -2215,7 +2867,11 @@ final class SceneEditor
         } elseif ($key === GLFW_KEY_S && ($modifiers & (GLFW_MOD_SUPER | GLFW_MOD_CONTROL)) !== 0) {
             $this->projectAction(ProjectAction::Save);
         } elseif ($key === GLFW_KEY_DELETE || (PHP_OS_FAMILY === 'Darwin' && $key === GLFW_KEY_BACKSPACE)) {
-            $this->deleteSelected();
+            if ($this->sceneRowFocused) {
+                $this->confirmDeleteScene($this->active);
+            } else {
+                $this->deleteSelected();
+            }
         } elseif ($key === GLFW_KEY_Z) {
             $shortcut = $modifiers & (GLFW_MOD_SUPER | GLFW_MOD_SHIFT | GLFW_MOD_ALT | GLFW_MOD_CONTROL);
             if ($shortcut === GLFW_MOD_SUPER) {
@@ -2265,6 +2921,11 @@ final class SceneEditor
         $this->removeEntity($entity);
         $this->recordEdit(new SceneEdit(
             function () use ($scene, $entity, $records, $camera, $restoreCamera): void {
+                foreach ($records as [$node]) {
+                    if ($node instanceof SceneInstance3D && $node->originScene === null) {
+                        $this->checkInstanceSource($node->sourceScene);
+                    }
+                }
                 foreach ($records as [$node, $index]) {
                     $scene->add($node, $index);
                 }
@@ -2292,8 +2953,14 @@ final class SceneEditor
         $this->finishPointerGesture();
         $edit = array_pop($this->active->undoHistory);
         if ($edit !== null) {
+            try {
+                ($edit->undo)();
+            } catch (RuntimeException $exception) {
+                $this->active->undoHistory[] = $edit;
+                $this->notice = $exception->getMessage();
+                return;
+            }
             $this->markDirty();
-            ($edit->undo)();
             $this->refreshSceneLinks();
             $this->active->redoHistory[] = $edit;
         }
@@ -2304,8 +2971,14 @@ final class SceneEditor
         $this->finishPointerGesture();
         $edit = array_pop($this->active->redoHistory);
         if ($edit !== null) {
+            try {
+                ($edit->redo)();
+            } catch (RuntimeException $exception) {
+                $this->active->redoHistory[] = $edit;
+                $this->notice = $exception->getMessage();
+                return;
+            }
             $this->markDirty();
-            ($edit->redo)();
             $this->refreshSceneLinks();
             $this->active->undoHistory[] = $edit;
         }
@@ -2355,6 +3028,7 @@ final class SceneEditor
         $this->lookCursor = null;
         $this->filePress = null;
         $this->sceneSidebar->cancelNodeDrag();
+        $this->sceneSidebar->finishResize();
         $this->inspector->stopDrag();
     }
 
@@ -2592,6 +3266,11 @@ final class SceneEditor
             return;
         }
         $bounds = $node instanceof PhysicsBody3D ? $node->collisionBounds() : Bounds3D::forNode($node);
+        $this->drawBounds($context, $view, $bounds, $color);
+    }
+
+    private function drawBounds(VGContext $context, ViewportProjection $view, Bounds3D $bounds, array $color): void
+    {
         $corners = array_map($view->project(...), $bounds->corners());
         $context->beginPath();
         foreach (Bounds3D::EDGES as [$first, $second]) {
@@ -2603,6 +3282,44 @@ final class SceneEditor
         $context->strokeWidth(1.5);
         $context->strokeColori(...$color);
         $context->stroke();
+    }
+
+    private function drawPhysicsGuide(VGContext $context, ViewportProjection $view): void
+    {
+        if ($this->physicsGuide === null) {
+            return;
+        }
+        [$from, $to, $startBox, $endBox, $hit, $normal] = $this->physicsGuide;
+        $guide = [120, 207, 255, 255];
+        $impact = [255, 205, 117, 255];
+        foreach ([[$startBox, $guide], [$endBox, $hit === null ? $guide : $impact]] as [$box, $color]) {
+            if ($box !== null) {
+                $this->drawBounds($context, $view, $box, $color);
+            }
+        }
+        $segments = [[$from, $to, $guide]];
+        if ($hit !== null && $normal !== null) {
+            $segments[] = [$hit, $hit + $normal * 0.65, $impact];
+        }
+        foreach ($segments as [$start, $end, $color]) {
+            $a = $view->project($start);
+            $b = $view->project($end);
+            if ($a === null || $b === null) {
+                continue;
+            }
+            $context->beginPath();
+            $context->moveTo(...$a);
+            $context->lineTo(...$b);
+            $context->strokeWidth(2.0);
+            $context->strokeColori(...$color);
+            $context->stroke();
+        }
+        if ($hit !== null && ($point = $view->project($hit)) !== null) {
+            $context->beginPath();
+            $context->circle($point[0], $point[1], 4.0);
+            $context->fillColori(...$impact);
+            $context->fill();
+        }
     }
 
     private function drawCollisionTriangles(VGContext $context, ViewportProjection $view, StaticBody3D $node, Mesh $mesh, array $color): void

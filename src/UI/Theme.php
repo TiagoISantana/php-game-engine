@@ -6,6 +6,7 @@ namespace GameEngine\UI;
 
 use GameEngine\Rendering\Hud;
 use GL\VectorGraphics\VGContext;
+use InvalidArgumentException;
 
 final class Theme
 {
@@ -18,6 +19,36 @@ final class Theme
         public float $radius = 4.0,
         public int $textPixelSize = 2,
     ) {
+    }
+
+    public static function fromRecord(array $record): self
+    {
+        $theme = new self();
+        foreach (['face', 'hover', 'accent', 'text', 'muted'] as $key) {
+            $color = $record[$key] ?? $theme->{$key};
+            if (!is_array($color) || !array_is_list($color) || count($color) !== 4) {
+                throw new InvalidArgumentException('Theme colors need red, green, blue and alpha.');
+            }
+            foreach ($color as $channel) {
+                if (!is_int($channel) || $channel < 0 || $channel > 255) {
+                    throw new InvalidArgumentException('Theme colors need whole numbers from 0 to 255.');
+                }
+            }
+            $theme->{$key} = $color;
+        }
+        $radius = $record['radius'] ?? $theme->radius;
+        $size = $record['textPixelSize'] ?? $theme->textPixelSize;
+        if ((!is_int($radius) && !is_float($radius)) || !is_finite($radius) || $radius < 0.0 || !is_int($size) || $size < 1) {
+            throw new InvalidArgumentException('Choose a nonnegative corner radius and a positive text pixel size.');
+        }
+        $theme->radius = $radius;
+        $theme->textPixelSize = $size;
+        return $theme;
+    }
+
+    public function definition(): array
+    {
+        return get_object_vars($this);
     }
 
     public function box(VGContext $context, array $bounds, array $color): void

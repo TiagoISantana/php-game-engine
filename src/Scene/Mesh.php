@@ -155,18 +155,26 @@ final class Mesh
         return new self($vertices);
     }
 
-    public static function terrain(): self
+    public static function terrain(int $samples = 33, float $spacing = 0.78, float $height = 1.0, string $shape = 'rolling'): self
     {
+        if ($samples < 2 || !is_finite($height) || $height < 0.0 || !in_array($shape, ['rolling', 'hill', 'flat'], true)) {
+            throw new InvalidArgumentException('Choose a terrain shape, two or more samples, and a nonnegative height.');
+        }
+        $radius = ($samples - 1) / 2;
         $heights = [];
-        for ($z = -16; $z <= 16; ++$z) {
+        for ($z = -$radius; $z <= $radius; ++$z) {
             $row = [];
-            for ($x = -16; $x <= 16; ++$x) {
-                $row[] = sin($x * 0.31) * cos($z * 0.27) * 0.9
-                    + sin(($x - $z) * 0.71) * 0.21 + cos(($x + $z) * 0.17) * 0.65;
+            for ($x = -$radius; $x <= $radius; ++$x) {
+                $row[] = $height * match ($shape) {
+                    'hill' => max(0.0, 1.0 - hypot($x, $z) / $radius) ** 2,
+                    'flat' => 0.0,
+                    default => sin($x * 0.31) * cos($z * 0.27) * 0.9
+                        + sin(($x - $z) * 0.71) * 0.21 + cos(($x + $z) * 0.17) * 0.65,
+                };
             }
             $heights[] = $row;
         }
-        return self::heightField($heights, 0.78);
+        return self::heightField($heights, $spacing);
     }
 
     /** @param array{float, float, float}|null $color */

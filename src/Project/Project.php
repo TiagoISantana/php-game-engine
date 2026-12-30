@@ -10,10 +10,13 @@ use GameEngine\Audio\AudioBuses;
 use GameEngine\Audio\AudioStreamPlayer;
 use GameEngine\Audio\AudioStreamPlayer2D;
 use GameEngine\Audio\AudioStreamPlayer3D;
+use GameEngine\Gameplay\FirstPersonSettings;
 use GameEngine\Gameplay\InputMap;
+use GameEngine\Gameplay\VisualRule;
 use GameEngine\Scene\Area3D;
 use GameEngine\Scene\AreaTriggerConnection;
 use GameEngine\Scene\Bone3D;
+use GameEngine\Scene\Bounds3D;
 use GameEngine\Scene\Camera;
 use GameEngine\Scene\CameraEffect;
 use GameEngine\Scene\CanvasLayer;
@@ -38,6 +41,7 @@ use GameEngine\Scene\Skin3D;
 use GameEngine\Scene\SkinnedMesh3D;
 use GameEngine\Scene\StaticBody3D;
 use GameEngine\Scene\VisualShader;
+use GameEngine\UI\Theme;
 use GL\Math\Vec3;
 use InvalidArgumentException;
 use JsonException;
@@ -381,6 +385,9 @@ final class Project
                         'color' => [$entity->red, $entity->green, $entity->blue], 'energy' => $entity->energy,
                         'range' => $entity->range, 'spotAngle' => $entity->spotAngle,
                     ];
+                    if ($entity->limitToLightingVolume) {
+                        $record['light']['limitToLightingVolume'] = true;
+                    }
                 }
                 if ($entity instanceof AudioStreamPlayer) {
                     $record['nodeType'] = match (true) {
@@ -421,6 +428,9 @@ final class Project
                 }
                 if ($entity->groups() !== []) {
                     $record['groups'] = $entity->groups();
+                }
+                if ($entity->visualRules() !== []) {
+                    $record['visualRules'] = array_map(static fn (VisualRule $rule): array => $rule->record(), $entity->visualRules());
                 }
                 if ($entity->material !== null) {
                     $material = $entity->material;
@@ -476,6 +486,14 @@ final class Project
                     AssetPath::absolute($mapAsset($lighting['skyImagePath']), $this->directory), $this->directory,
                 );
             }
+            if (($blend = $scene->lighting?->skyBlend()) !== null) {
+                $lighting['skyBlend'] = [
+                    AssetPath::forProject(AssetPath::absolute($mapAsset($blend[0]), $this->directory), $this->directory), $blend[1],
+                ];
+            }
+            if (($volume = $scene->lighting?->lightingVolume()) !== null) {
+                $lighting['volume'] = [self::components($volume[0]->minimum), self::components($volume[0]->maximum), $volume[1]];
+            }
             $records[] = [
                 'name' => $name,
                 'cameraPosition' => self::components($scene->cameraPosition),
@@ -487,6 +505,13 @@ final class Project
                 'baseScene' => $scene->baseScene,
                 'entities' => $entities,
             ];
+            $sceneIndex = count($records) - 1;
+            if ($scene->firstPerson !== null) {
+                $records[$sceneIndex]['firstPerson'] = $scene->firstPerson->record();
+            }
+            if ($scene->overlayTheme !== null) {
+                $records[$sceneIndex]['overlayTheme'] = $scene->overlayTheme->definition();
+            }
         }
 
         $document = ['version' => self::VERSION, 'startScene' => $startScene, 'scenes' => $records, 'meshes' => $meshes,
@@ -551,6 +576,16 @@ final class Project
         }
         $scene->showGrid = self::readBoolean($record['showGrid'] ?? null);
         $scene->lighting = $this->readLighting($record['lighting'] ?? null);
+        try {
+            if (isset($record['firstPerson'])) {
+                $scene->firstPerson = FirstPersonSettings::fromRecord(self::record($record['firstPerson'], 'player controls'));
+            }
+            if (isset($record['overlayTheme'])) {
+                $scene->overlayTheme = Theme::fromRecord(self::record($record['overlayTheme'], 'overlay theme'));
+            }
+        } catch (InvalidArgumentException $error) {
+            throw new RuntimeException('Invalid scene settings - ' . $error->getMessage(), previous: $error);
+        }
         if (isset($record['baseScene'])) {
             $scene->baseScene = self::readName($record['baseScene'], 'base scene');
         }
@@ -662,6 +697,13 @@ final class Project
             foreach (self::readList($data['groups'] ?? [], 'groups') as $group) {
                 $entity->addToGroup(self::readName($group, 'group'));
             }
+            if (isset($data['visualRules'])) {
+                try {
+                    $entity->setVisualRules(array_map(VisualRule::fromRecord(...), self::readList($data['visualRules'], 'visual events')));
+                } catch (InvalidArgumentException $error) {
+                    throw new RuntimeException('Invalid visual event on ' . $name . ' - ' . $error->getMessage(), previous: $error);
+                }
+            }
             if (isset($data['scriptSource'])) {
                 if (!is_string($data['scriptSource'])) {
                     throw new RuntimeException('Invalid PHP source for ' . $name . '.');
@@ -755,6 +797,7 @@ final class Project
         [$light->red, $light->green, $light->blue] = self::readVector($data['color'] ?? [1.0, 1.0, 1.0]);
         $light->energy = self::readNumber($data['energy'] ?? $light->energy);
         $light->range = self::readNumber($data['range'] ?? $light->range);
+        $light->limitToLightingVolume = self::readBoolean($data['limitToLightingVolume'] ?? false);
         $light->spotAngle = self::readNumber($data['spotAngle'] ?? $light->spotAngle);
         if (min($light->red, $light->green, $light->blue, $light->energy) < 0.0 || max($light->red, $light->green, $light->blue) > 1.0
             || $light->range <= 0.0 || $light->spotAngle <= 0.0 || $light->spotAngle >= 90.0) {
@@ -812,6 +855,24 @@ final class Project
                 is_array($default) => self::readVector($value),
                 default => self::readNumber($value),
             };
+        }
+        if (isset($record['skyBlend'])) {
+            $blend = self::readList($record['skyBlend'], 'sky blend');
+            if (count($blend) !== 2) {
+                throw new RuntimeException('The sky blend needs an image and weight.');
+            }
+            $lighting->setSkyBlend(AssetPath::absolute(self::readName($blend[0], 'sky image'), $this->directory), self::readNumber($blend[1]));
+        }
+        if (isset($record['volume'])) {
+            $volume = self::readList($record['volume'], 'lighting volume');
+            if (count($volume) !== 3) {
+                throw new RuntimeException('The lighting volume needs bounds and brightness.');
+            }
+            $bounds = new Bounds3D(new Vec3(...self::readVector($volume[0])), new Vec3(...self::readVector($volume[1])));
+            if (!$bounds->hasVolume()) {
+                throw new RuntimeException('The lighting volume needs positive dimensions.');
+            }
+            $lighting->setLightingVolume($bounds, self::readNumber($volume[2]));
         }
 
         return $lighting;

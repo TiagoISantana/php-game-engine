@@ -53,6 +53,7 @@ final class InspectorSidebar
     private bool $showLighting = false;
     private ?LightingSidebar $lighting = null;
     private ?string $collisionLabel = null;
+    private bool $hasNodeTools = false;
     private ?AudioBuses $audioBuses = null;
     private int $width = 0;
     private int $height = 0;
@@ -82,6 +83,7 @@ final class InspectorSidebar
      * @param (Closure(Area3D): void)|null $editTriggers
      * @param (Closure(CanvasLayer): void)|null $editOverlay
      * @param (Closure(Camera): void)|null $editCameraEffect
+     * @param (Closure(Entity): void)|null $editNodeTools
      */
     public function __construct(
         private readonly Closure $onLightingChange,
@@ -99,6 +101,7 @@ final class InspectorSidebar
         private readonly ?Closure $editTriggers = null,
         private readonly ?Closure $editOverlay = null,
         private readonly ?Closure $editCameraEffect = null,
+        private readonly ?Closure $editNodeTools = null,
     ) {
     }
 
@@ -133,6 +136,7 @@ final class InspectorSidebar
         $this->top = $top;
         $this->open = $this->visibility ?? ($width >= 600);
         $this->collisionLabel = $collisionLabel;
+        $this->hasNodeTools = $selected !== null && $selected->originScene === null && $this->editNodeTools !== null;
         $fields = $selected === null ? [] : self::scalarFields($selected);
         $this->contentHeight = $fields === [] ? self::CONTENT_HEIGHT : 415 + 31 * count($fields);
         if ($selected instanceof CanvasLayer) {
@@ -157,6 +161,11 @@ final class InspectorSidebar
     public function viewportInset(): int
     {
         return $this->open && $this->width >= 560 ? self::WIDTH : 0;
+    }
+
+    public function panelWidth(): int
+    {
+        return $this->open ? $this->width - $this->left() : 0;
     }
 
     public function capturesPointer(float $x, float $y): bool
@@ -211,6 +220,8 @@ final class InspectorSidebar
                 if (self::contains($this->parentButton(), $x, $y)) {
                     ($this->openSourceScene)($selected);
                 }
+            } elseif ($this->hasNodeTools && self::contains($this->nodeToolsButton(), $x, $y)) {
+                ($this->editNodeTools)($selected);
             } elseif ($selected instanceof SceneInstance3D && self::contains($this->sourceButton(), $x, $y)) {
                 ($this->openSourceScene)($selected);
             } elseif (self::contains($this->parentButton(), $x, $y)) {
@@ -307,7 +318,8 @@ final class InspectorSidebar
         $range = match ($property) {
             'amount' => [0.0, 32768.0],
             'lifetime' => [0.05, 30.0],
-            'speed' => [0.0, 100.0],
+            'speed' => [$entity instanceof AnimationPlayer ? -100.0 : 0.0, 100.0],
+            'loopPoseInterval' => [0.0, 60.0],
             'pointSize' => [1.0, 80.0],
             'energy' => [0.0, 1000.0],
             'red', 'green', 'blue' => [0.0, 1.0],
@@ -398,6 +410,9 @@ final class InspectorSidebar
             Hud::drawBitmapText($context, 'Select a node', $left + 12, $bodyTop + 16, 2);
         } else {
             $this->drawNode($context, $selected, $choosingParent);
+            if ($this->hasNodeTools) {
+                $this->drawButton($context, $this->nodeToolsButton(), 'Node Tools / Visual Events');
+            }
         }
         $context->restore();
     }
@@ -468,6 +483,7 @@ final class InspectorSidebar
                 $entity instanceof MeshInstance3D => 'Visibility',
                 $entity instanceof Light3D => 'Light',
                 $entity instanceof AudioStreamPlayer => 'Audio',
+                $entity instanceof AnimationPlayer => 'Playback',
                 default => 'Particles',
             };
             Hud::drawBitmapText($context, $label, $left, $top + 373, 2, [151, 179, 216, 255]);
@@ -578,6 +594,7 @@ final class InspectorSidebar
             $entity instanceof CollisionObject3D => self::COLLISION_FIELDS,
             $entity instanceof MeshInstance3D => self::VISIBILITY_FIELDS,
             $entity instanceof GPUParticles3D => self::PARTICLE_FIELDS,
+            $entity instanceof AnimationPlayer => ['speed' => 'Playback Speed', 'loopPoseInterval' => 'Loop Pose Interval'],
             default => [],
         };
     }
@@ -619,7 +636,14 @@ final class InspectorSidebar
 
     private function maxScroll(): int
     {
-        return max(0, $this->contentHeight - max(0, $this->height - $this->top - self::HEADER));
+        $height = $this->contentHeight + ($this->hasNodeTools ? 34 : 0);
+        return max(0, $height - max(0, $this->height - $this->top - self::HEADER));
+    }
+
+    private function nodeToolsButton(): array
+    {
+        $x = $this->left() + 12;
+        return [$x, $this->contentTop() + $this->contentHeight - 5, max(1, $this->width - $x - 12), 29];
     }
 
     private function contentTop(): int

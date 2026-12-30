@@ -20,9 +20,9 @@ use RuntimeException;
 /** @internal Configures the selected platform's build. */
 final class ExportDialog
 {
-    private TextDialog|AnimationChoice|null $dialog = null;
+    private TextDialog|AnimationChoice|MessageDialog|null $dialog = null;
     private ExportPlatform $platform;
-    private string $error = '';
+    private ?string $destinationFolder = null;
     private bool $exported = false;
 
     /** @param array<string, ExportOptions> $options @param Closure(string, ExportPlatform, array): void $export */
@@ -56,7 +56,6 @@ final class ExportDialog
                 if ($action === 'cancel') {
                     return true;
                 }
-                $this->error = '';
                 try {
                     match ($action) {
                         'platform' => $this->choosePlatform(),
@@ -67,7 +66,7 @@ final class ExportDialog
                         'export' => $this->chooseDestination(),
                     };
                 } catch (RuntimeException $error) {
-                    $this->error = $error->getMessage();
+                    $this->dialog = new MessageDialog('Export Error', $error->getMessage());
                 }
                 return $this->exported;
             }
@@ -77,7 +76,7 @@ final class ExportDialog
 
     public function draw(VGContext $context, int $width, int $height): void
     {
-        [$left, $top, $panelWidth, $panelHeight] = $panel = $this->panel($width, $height);
+        [$left, $top, $panelWidth] = $panel = $this->panel($width, $height);
         AnimationUi::rect($context, 0, 0, $width, $height, [3, 6, 11, 164]);
         AnimationUi::rect($context, $left, $top, $panelWidth, $panelHeight, AnimationUi::PANEL, 6);
         AnimationUi::text($context, 'Export Build', $left + 14, $top + 17, $panelWidth - 28);
@@ -93,9 +92,6 @@ final class ExportDialog
         }
         foreach ($this->buttons($panel) as [$bounds, $label, $active, $enabled]) {
             AnimationUi::button($context, $bounds, $label, $active, $enabled);
-        }
-        if ($this->error !== '') {
-            AnimationUi::text($context, $this->error, $left + 14, $top + $panelHeight - 64, $panelWidth - 28, AnimationUi::WARM);
         }
         $this->dialog?->draw($context, $width, $height);
     }
@@ -117,7 +113,7 @@ final class ExportDialog
             function (string $name): void {
                 $options = $this->settings();
                 $this->options[$this->platform->value] = new ExportOptions($name, $options->iconPath, $options->runtimePath, $this->platform);
-            }, path: $this->appName(), placeholder: 'Use project name');
+            }, path: $this->appName(), placeholder: 'Use project name', errorTitle: 'Export Error');
     }
 
     private function chooseIcon(): void
@@ -144,7 +140,7 @@ final class ExportDialog
             }
         }
         $this->dialog = new TextDialog('App Icon', 'Path to a ' . $formats . ' file', 'Choose',
-            $this->assignIcon(...), path: $icon ?? '', notice: $notice);
+            $this->assignIcon(...), path: $icon ?? '', notice: $notice, errorTitle: 'Export Error');
     }
 
     private function assignIcon(string $path): void
@@ -188,12 +184,12 @@ final class ExportDialog
             }
         }
         $this->dialog = new TextDialog('PHP Runtime', 'Folder containing PHP and PHP-GLFW', 'Choose',
-            $apply, path: $options->runtimePath ?? '', notice: $notice);
+            $apply, path: $options->runtimePath ?? '', notice: $notice, errorTitle: 'Export Error');
     }
 
     private function chooseDestination(): void
     {
-        $parent = dirname($this->project->directory);
+        $parent = $this->destinationFolder ?? dirname($this->project->directory);
         $notice = '';
         if ($this->platform === ExportPlatform::MacOS && PHP_OS_FAMILY !== 'Darwin') {
             throw new RuntimeException('Build macOS apps on a Mac.');
@@ -215,7 +211,7 @@ final class ExportDialog
             }
         }
         $this->dialog = new TextDialog('Export Build', 'Folder where the build will be created', 'Export',
-            $this->exportToFolder(...), path: $parent, notice: $notice);
+            $this->exportToFolder(...), path: $parent, notice: $notice, errorTitle: 'Export Error');
     }
 
     private function exportToFolder(string $folder): void
@@ -228,6 +224,7 @@ final class ExportDialog
         if (!is_dir($folder) && (file_exists($folderPath) || is_link($folderPath))) {
             throw new RuntimeException('Choose an output folder, such as Downloads.');
         }
+        $this->destinationFolder = $folder;
         $mac = $this->platform === ExportPlatform::MacOS;
         $name = $mac ? $this->appName() : $this->appName() . ' ' . $this->platform->label();
         $this->exportTo(ProjectBuild::availablePath($folder, $name, $mac ? '.app' : ''));

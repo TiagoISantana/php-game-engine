@@ -10,7 +10,9 @@ use GameEngine\Animation\Tween;
 use GameEngine\Animation\TweenEase;
 use GameEngine\Audio\AudioBuses;
 use GameEngine\Audio\AudioMixer;
+use GameEngine\Gameplay\FirstPersonController;
 use GameEngine\Gameplay\InputMap;
+use GameEngine\Gameplay\VisualEvents;
 use GameEngine\Input;
 use GameEngine\Physics\PhysicsWorld;
 use GameEngine\Rendering\Hud;
@@ -43,6 +45,7 @@ final class ProjectRuntime
     private readonly WeakMap $nodeUpdates;
     private readonly string $scriptDirectory;
     private readonly PhysicsWorld $physics;
+    private readonly VisualEvents $visualEvents;
     private readonly AudioBuses $audioBuses;
     private readonly AudioMixer $audio;
     private readonly InputMap $inputMap;
@@ -50,7 +53,10 @@ final class ProjectRuntime
     private readonly ?string $editorStartScene;
     /** @var array<int, Tween> */
     private array $tweens = [];
+    /** @var WeakMap<Entity, array<string, Tween>> */
+    private WeakMap $visualTweens;
     private ?GameUi $ui = null;
+    private ?FirstPersonController $sceneController = null;
     private bool $menuInputActive = false;
     private bool $restoreMouseCapture = false;
     private bool $quitRequested = false;
@@ -70,6 +76,7 @@ final class ProjectRuntime
         $this->editorStartScene = $editorPlay ? $scenes[$startScene]['name'] : null;
         $this->nodeUpdates = new WeakMap();
         $this->physics = new PhysicsWorld();
+        $this->visualEvents = new VisualEvents();
         $this->scriptDirectory = $project?->directory ?? (getcwd() ?: __DIR__);
         $this->audioBuses = clone ($audioBuses ?? $project?->audioBuses() ?? new AudioBuses());
         $this->audio = new AudioMixer($this->scriptDirectory, $this->audioBuses);
@@ -151,7 +158,7 @@ final class ProjectRuntime
     {
         $controls = self::overlayControls($this->visibleLayers());
         if ($controls !== [] || $this->ui !== null) {
-            $this->ui()->draw($context, $width, $height, $controls);
+            $this->ui()->draw($context, $width, $height, $controls, $this->active->overlayTheme);
         }
         if (($error = $this->audio->error()) !== null) {
             Hud::drawEditorNotice($context, 'Audio - ' . $error, $width, 55);
@@ -160,7 +167,9 @@ final class ProjectRuntime
 
     public function instantiateScene(string $source, string $instanceName, ?Entity $parent = null): SceneInstance3D
     {
-        return $this->sceneResources->instantiate($source, $instanceName, $this->active, $parent);
+        $instance = $this->sceneResources->instantiate($source, $instanceName, $this->active, $parent);
+        $this->visualEvents->bind($this->active->subtree($instance));
+        return $instance;
     }
 
     public function switchScene(string $name): void
@@ -172,8 +181,14 @@ final class ProjectRuntime
                 $tween->cancel();
             }
             $this->tweens = [];
+            $this->visualTweens = new WeakMap();
             $this->active = $scene;
+            $controls = $scene->firstPerson;
+            $this->sceneController = $controls?->enabled
+                ? new FirstPersonController($controls->jumpEnabled, $controls->moveParentBody, $controls->speed, sceneOwned: true)
+                : null;
             $this->physics->reset();
+            $this->visualEvents->enter($scene);
         }
     }
 
@@ -184,6 +199,42 @@ final class ProjectRuntime
         $tween = new Tween($from, $to, $duration, $apply, $ease, $complete);
         $this->tweens[spl_object_id($tween)] = $tween;
         return $tween;
+    }
+
+    /** @internal Replaces any authored tween on the same transform property. */
+    public function applyVisualTransform(Entity $target, string $property, Vec3 $to, float $duration = 0.0,
+        TweenEase $ease = TweenEase::Linear,
+    ): void {
+        if (!in_array($property, ['position', 'rotation', 'scale'], true)) {
+            throw new InvalidArgumentException('Choose a transform property.');
+        }
+        $channels = $this->visualTweens[$target] ?? [];
+        ($channels[$property] ?? null)?->cancel();
+        if ($duration <= 0.0) {
+            $target->{$property} = $to;
+            unset($channels[$property]);
+        } else {
+            $channels[$property] = $this->tween($target->{$property}, $to, $duration,
+                static function (Vec3 $value) use ($target, $property): void {
+                    $target->{$property} = $value;
+                }, $ease, function () use ($target, $property): void {
+                    $remaining = $this->visualTweens[$target] ?? [];
+                    unset($remaining[$property]);
+                    if ($remaining === []) {
+                        unset($this->visualTweens[$target]);
+                    } else {
+                        $this->visualTweens[$target] = $remaining;
+                    }
+                    if ($this->active->contains($target)) {
+                        $target->emitSignal('tween_finished', $property);
+                    }
+                });
+        }
+        if ($channels === []) {
+            unset($this->visualTweens[$target]);
+        } else {
+            $this->visualTweens[$target] = $channels;
+        }
     }
 
     public function update(Input $input, float $deltaTime): void
@@ -198,6 +249,7 @@ final class ProjectRuntime
         }
 
         $scene = $this->active;
+        $this->sceneController?->update($scene, $input, $deltaTime, $scene->firstPerson?->sensitivity ?? 1.0);
         foreach ($scene->tree() as [$node]) {
             if ($this->active !== $scene) {
                 break;
@@ -209,6 +261,9 @@ final class ProjectRuntime
         if ($scene === $this->active) {
             $scene->effectTime += $deltaTime;
             AnimationSystem::advance($scene, $deltaTime);
+        }
+        if ($scene === $this->active) {
+            $this->visualEvents->advance($this, $input, $deltaTime);
         }
         if ($scene === $this->active) {
             foreach ($this->tweens as $id => $tween) {

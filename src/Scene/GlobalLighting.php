@@ -67,6 +67,14 @@ final class GlobalLighting
         return $this->skyBlend;
     }
 
+    public function __clone(): void
+    {
+        if ($this->lightingVolume !== null) {
+            [$bounds, $brightness] = $this->lightingVolume;
+            $this->lightingVolume = [new Bounds3D($bounds->minimum->copy(), $bounds->maximum->copy()), $brightness];
+        }
+    }
+
     public function sunDirection(): Vec3
     {
         $azimuth = deg2rad($this->azimuth);

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace GameEngine\Scene;
 
+use GameEngine\Gameplay\FirstPersonSettings;
 use GameEngine\Physics\PhysicsQueries;
+use GameEngine\UI\Theme;
 use GL\Math\Mat4;
 use GL\Math\Vec3;
 use InvalidArgumentException;
@@ -24,6 +26,8 @@ final class Scene
     public Vec3 $gravity;
     public bool $showGrid = false;
     public ?GlobalLighting $lighting = null;
+    public ?FirstPersonSettings $firstPerson = null;
+    public ?Theme $overlayTheme = null;
     public int $viewportLeftInset = 0;
     public int $viewportRightInset = 0;
     public string $status = '';

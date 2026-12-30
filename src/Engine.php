@@ -25,6 +25,7 @@ final class Engine
      * @param (callable(Input): void)|null $onWindowClose Handles a native close request. Call Input::requestClose() to confirm it.
      * @param bool $startFullscreen Opens fullscreen on the primary monitor.
      * @param bool $enableProfiler Enables the F3 frame profiler.
+     * @param (callable(): bool)|null $showProfiler Supplies visibility from the editor controls.
      */
     public function run(
         Scene|callable $scene,
@@ -40,6 +41,7 @@ final class Engine
         ?callable $onWindowClose = null,
         bool $startFullscreen = false,
         bool $enableProfiler = true,
+        ?callable $showProfiler = null,
     ): void {
         if (!glfwInit()) {
             throw new RuntimeException('GLFW could not be initialized.');
@@ -139,11 +141,14 @@ final class Engine
 
                 // Cap the update step so a stalled frame cannot teleport objects across the scene.
                 $frameTime = $now - $lastFrame;
-                if ($enableProfiler && $input->wasPressed(GLFW_KEY_F3)) {
+                if ($enableProfiler && $showProfiler === null && $input->wasPressed(GLFW_KEY_F3)) {
                     $profiler->visible = !$profiler->visible;
                 }
                 $updateStarted = hrtime(true);
                 $update($input, min($frameTime, 0.1));
+                if ($showProfiler !== null) {
+                    $profiler->visible = $enableProfiler && $showProfiler();
+                }
                 $updateMs = (hrtime(true) - $updateStarted) / 1e6;
                 $lastFrame = $now;
                 $input->endFrame();

@@ -89,6 +89,8 @@ final class SceneComposer
         $scene->cameraTarget = $source->cameraTarget->copy();
         $scene->gravity = $source->gravity->copy();
         $scene->lighting = $source->lighting === null ? null : clone $source->lighting;
+        $scene->firstPerson = $source->firstPerson;
+        $scene->overlayTheme = $source->overlayTheme === null ? null : clone $source->overlayTheme;
         $scene->status = $source->status;
         $scene->effectTime = 0.0;
         $camera = $this->append($name, $scene, null, false, $sourceNodes);

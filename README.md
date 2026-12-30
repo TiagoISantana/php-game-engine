@@ -143,11 +143,23 @@ Edit a node's groups with the **Groups** field in the Inspector. Scripts can use
 
 `$game->instantiateScene('Scene 2', 'Enemy 1', $parent)` spawns a stored scene under the optional parent. Use paths such as `$scene->findNode('/Enemy 1/Hitbox')` to find nodes inside an instance. Instances have independent transforms and script state and share immutable mesh and material resources.
 
+### Visual events
+
+Select a node and open **Inspector → Node Tools / Visual Events → Visual Events**. Add a rule and choose an event, an action, and any target or values. Click a rule to edit it. **Apply** commits the draft as one undo step.
+
+Events can run on scene entry or spawn, each frame, on a mapped input press, on a timer, or on a node signal. The signal picker lists Area3D events, animation and audio completion, visual tween completion, and individual overlay controls. Actions can move or tween a node, play audio or animation, trigger an AnimationTree, change light energy, show or hide overlays, switch cameras, send signals, switch scenes, or spawn a scene instance. A Skeleton3D rule can retarget named-bone rotations after the scene's animation update.
+
+To blink a lamp, select the light and add **Repeat on a Timer → Toggle Light Energy**. Use a one-second interval and select **This Node** as the target. Enter the light's energy while on. To animate a gate, add **Body Entered → Set or Tween Rotation** on its Area3D and choose the gate as the target. Add a **Body Exited** rule with the closed rotation. A new visual transform action takes over the same property from an active visual tween.
+
+Save the project to keep the rules. **Play** runs them with the scene's PHP scripts. Use the built-in PHP editor for custom behavior and data. [Visual events in the manual](documentation/index.html#visual-events)
+
 ## Materials and shaders
 
 Select a mesh and click **New Material** or **Edit Material** in its Inspector. Set its color, roughness, metallic response, and emission. With the material dialog open, **Cmd/Ctrl+C** copies the material resource and **Cmd/Ctrl+V** reuses it on a different node. Save the project to persist assigned materials.
 
 Click **Load Texture**, choose a PNG, JPEG, BMP, or GIF image, and click **Apply** to use it as the object's albedo. Animated GIFs use the first frame. The color controls tint the image, and **Clear Texture** restores the solid material color. Models with UV coordinates use their authored mapping. Other meshes use box projection. Images inside the project save as relative paths, and external images stay linked to their original locations.
+
+After assigning a texture, use **Texture UVs** to set the U and V scale, offset, and wrap mode.
 
 **Visual Shader** opens a graph with color, albedo, world position, time, sine, noise, multiply, mix, and output nodes. Drag cards to place them. Click an output port and then an input port to connect them. Click a connected input with no output selected to disconnect it. Select a Color node and press **Enter** to edit its RGB value. Apply the graph and then apply the material.
 
@@ -161,7 +173,7 @@ vec3 surface(vec3 albedo, vec3 world, vec3 normal, float time) {
 
 ## Terrain, environment, and particles
 
-**+ Add → Terrain** creates a heightfield mesh. PHP code can construct additional terrain meshes with `Mesh::heightField($rows, $spacing)`, where each row contains height samples along X. Use the physics bodies below for solid floors and platforms.
+**+ Add → Terrain** opens a heightfield generator with shape, samples, spacing, height scale, and optional matching static collision. **+ Add → Plane** creates a tiled plane with the same collision option. PHP code can construct additional terrain meshes with `Mesh::heightField($rows, $spacing)`, where each row contains height samples along X.
 
 Choose **Add → Fog** to add distance fog to the current scene and open the **Lighting** tab. Adjust **Fog density** and **Fog color** to preview changes live. Set density to zero to turn fog off. Adding fog enables scene lighting if needed. Play mode uses the current settings. Save the project to use them in the standalone game.
 
@@ -176,11 +188,13 @@ Use **Post-processing** to adjust bloom and vignette. SSR, SSAO, and SSIL work i
 
 **+ Add → GPU Particles** adds a looping emitter. The Inspector controls the amount, lifetime, speed, and point size. Particle positions and fades are evaluated by the GPU in the viewport and runtime.
 
+Use **Node Tools / Visual Events** on a particle emitter to choose **Point**, **Flame**, or **Ember** and set the color. Use it on a camera for its vertical field of view or on a light to restrict the light to the scene's lighting volume. **Project → Environment Options** sets that volume's world bounds and brightness and blends a second sky image with the first.
+
 ### Scene lights and mesh visibility
 
 Scroll the **+ Add** menu to **DirectionalLight3D**, **OmniLight3D**, or **SpotLight3D**. Set energy and RGB in the Inspector. Omni and spot lights have a range in world units. Rotate a spot to aim it and set its cone with **Spot Angle Deg**. The renderer supports 16 scene lights plus the environment sun. Real-time shadow maps are generated for the environment sun.
 
-Mesh nodes use `MeshInstance3D`. Set **Range Start** and **Range End** in the Inspector to limit visibility by camera distance. A zero end distance leaves the far range open. A script can register a lower-detail mesh with `$meshNode->addLod(18.0, $lowDetailMesh)`. Each viewport chooses its mesh by distance and culls meshes outside its frustum. The shared sun shadow map uses base meshes that are within the visibility range of any open view.
+Mesh nodes use `MeshInstance3D`. Set **Range Start** and **Range End** in the Inspector to limit visibility by camera distance. A zero end distance leaves the far range open. Use **Node Tools / Visual Events → Mesh LOD Levels** to select a simpler mesh from the scene and set its start distance. The PHP equivalent is `$meshNode->addLod(18.0, $lowDetailMesh)`. Each viewport chooses its mesh by distance and culls meshes outside its frustum. The shared sun shadow map uses base meshes that are within the visibility range of any open view.
 
 ## Animation and rigs
 
@@ -234,7 +248,7 @@ $game->tween($node->position, $destination, 0.5, static function (Vec3 $value) u
 
 ## Debugging and profiling
 
-Press **F3** to display CPU update time, render submission time, draw calls, triangle count, node count, PHP memory, and recent frame times. During editor Play mode, **F6** pauses or resumes the game and **F7** advances one 60 Hz update while paused. **F8** returns to editing. PHP and GLSL editors show syntax or compiler diagnostics through **Check**.
+Use **Project → Toggle Frame Profiler** or **F3** to display CPU update time, render submission time, draw calls, triangle count, node count, PHP memory, and recent frame times. Editor Play shows **Pause**, **Step**, **Profiler**, and **Stop** in the upper left while paused or when the game has cleared its overlays. Use **Tab** to release the pointer in the built-in first-person controller. **F6** pauses or resumes, **F7** advances one 60 Hz update while paused, and **F8** returns to editing. PHP and GLSL editors show syntax or compiler diagnostics through **Check**.
 
 ## 3D physics
 
@@ -244,11 +258,13 @@ Physics runs at 60 ticks per second after the frame callbacks in **Play** and `r
 
 Select an imported mesh or model root and click **Add Collision** in the Inspector. **Box** wraps each mesh part in a world-aligned box. **Match Mesh** builds static collision from the original triangles so doors, arches, and gaps remain open. A model root gets a collider on each mesh part. The `Static Collision` children follow the model's transforms and expose collision layers and masks. Use the same Inspector button to switch shape, or delete a collider child to remove it. Adding or changing a model's collision counts as one undo step and is saved with the project.
 
-The starter first-person controller sweeps a player-sized box against solid colliders and slides along walls. By default it walks at the game camera's height. **FPS Arena** enables jumping and vertical scene gravity. Press **Space** or the controller's bottom face button to jump. Edit the `jump` action in **Project → Input Map** to change the controls. Other projects can enable jumping with `new FirstPersonController(jumpEnabled: true)` and their own `jump` binding.
+The starter first-person controller sweeps a player-sized box against solid colliders and slides along walls. Open **Project → Player Controls** and select **Built-in First Person** for scene settings for speed, mouse sensitivity, jumping, and moving a physics body that parents the camera. **Use PHP Scripts** lets the project's scripts drive the camera. The default jump binding is **Space** or the controller's bottom face button. Edit it in **Project → Input Map**.
 
 Use **Project → Scene Gravity** to set the gravity vector in world units per second squared. Each body's **Gravity Scale** multiplies it. Edit **Collision Layer** and **Collision Mask** in the Inspector using 32-bit bitmasks. For example, `1` is the first layer, `2` is the second, and `3` combines both. Solid boxes collide when either body scans the other's layer. An area reports bodies on the layers in its own mask. Solid collision checks sweep boxes throughout each tick to catch fast motion.
 
 Use `$scene->physicsQueries()` to cast rays with `raycast($from, $to)`, sweep `Bounds3D` with `castBox($bounds, $motion)`, or find overlaps with `overlapBox($bounds)`. Queries check box colliders and static triangle surfaces and accept `mask`, `exclude`, and `includeAreas` arguments. A hit exposes `collider`, `fraction`, `position`, and `normal`. For a box cast the returned position is the moving box's center at impact.
+
+Use **Project → Physics Queries** to check the same queries in the editor. Set the origin, cast offset, box half extents, and mask, then click **Test** to see the path and collision result. Selecting a node before opening the tool starts the query at that node and excludes its collider. A rigid body's **Node Tools / Visual Events → Initial Linear Velocity** sets its velocity at the start of Play.
 
 Add an **Area3D** and move or scale its green wireframe so a body passes through it. Select **Trigger Connections** in the Inspector, choose **Body Entered** or **Body Exited**, and click **+ Connect**. Choose a message, audio action, animation clip, or node signal. Click **Apply** and save the project. An emitted node signal passes the overlapping body and source area to the target node's PHP listener.
 
@@ -383,6 +399,8 @@ Composer provides compatibility aliases for the original `GameEngine\...` class 
 ## Game UI
 
 ### Build a 2D overlay in the editor
+
+Use **Project → Overlay Theme** to edit the authored controls' colors, corner radius, and text pixel size. The CanvasLayer editor previews the scene's theme.
 
 Choose **+ Add → CanvasLayer**, then select **Edit 2D Overlay** in the Inspector. Use **+ Add Control** to place panels, labels, buttons, progress bars, checkboxes, and sliders. Drag controls in the preview and resize them with the lower-right handle. Use the properties on the right to set text, position, size, and viewport anchors. Controls lower in the list draw in front. Use **Apply** and save the project to keep the overlay.
 

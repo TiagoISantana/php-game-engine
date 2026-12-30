@@ -61,6 +61,7 @@ try {
         viewports: $editor->viewports(...),
         quitOnEscape: false,
         showFps: $editor->showFps(...),
+        showProfiler: $editor->showProfiler(...),
         startMaximized: true,
         onWindowClose: $editor->requestExit(...),
     );

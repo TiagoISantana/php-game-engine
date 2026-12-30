@@ -15,6 +15,7 @@ final class TextDialog
 {
     public string $error = '';
     private bool $selectAll = true;
+    private ?MessageDialog $details = null;
 
     /** @param Closure(string): void $submitPath */
     public function __construct(
@@ -25,12 +26,19 @@ final class TextDialog
         private string $path = '',
         private readonly string $notice = '',
         private readonly string $placeholder = 'Type or paste a path',
+        private readonly ?string $errorTitle = null,
     ) {
     }
 
     /** Returns whether the dialog is ready to close. */
     public function update(Input $input, int $width, int $height): bool
     {
+        if ($this->details !== null) {
+            if ($this->details->update($input, $width, $height)) {
+                $this->details = null;
+            }
+            return false;
+        }
         if (!$input->isFocused()) {
             return false;
         }
@@ -111,6 +119,7 @@ final class TextDialog
         Hud::drawBitmapText($context, $this->button,
             $left + $panelWidth - 102 + intdiv(92 - strlen($this->button) * 8, 2), $top + 130, 2);
         $context->restore();
+        $this->details?->draw($context, $width, $height);
     }
 
     private function submit(): bool
@@ -119,7 +128,11 @@ final class TextDialog
             ($this->submitPath)(trim($this->path));
             return true;
         } catch (RuntimeException $exception) {
-            $this->error = $exception->getMessage();
+            if ($this->errorTitle === null) {
+                $this->error = $exception->getMessage();
+            } else {
+                $this->details = new MessageDialog($this->errorTitle, $exception->getMessage());
+            }
             return false;
         }
     }

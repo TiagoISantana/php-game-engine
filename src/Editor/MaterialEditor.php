@@ -26,10 +26,12 @@ final class MaterialEditor
     private ?VisualShader $graph;
     private ?string $texturePath;
     private bool $textureClamp;
+    /** @var array{float, float, float, float} */
+    private array $uvTransform;
     private ?int $drag = null;
     private ?CodeEditor $codeEditor = null;
     private ?VisualShaderEditor $graphEditor = null;
-    private ?TextDialog $textureDialog = null;
+    private TextDialog|ToolForm|null $textureDialog = null;
     private bool $newMaterial;
     private Material3D $resource;
 
@@ -53,6 +55,7 @@ final class MaterialEditor
         $this->graph = $material->visualShader;
         $this->texturePath = $material->albedoTexturePath;
         $this->textureClamp = $material->albedoTextureClamp;
+        $this->uvTransform = $material->albedoUvTransform;
     }
 
     private function material(): Material3D
@@ -60,10 +63,11 @@ final class MaterialEditor
         $material = $this->resource;
         if ($this->values !== [...$material->albedo, $material->roughness, $material->metallic, $material->emission]
             || $this->source !== $material->shaderSource || $this->graph !== $material->visualShader
-            || $this->texturePath !== $material->albedoTexturePath || $this->textureClamp !== $material->albedoTextureClamp) {
+            || $this->texturePath !== $material->albedoTexturePath || $this->textureClamp !== $material->albedoTextureClamp
+            || $this->uvTransform !== $material->albedoUvTransform) {
             $this->resource = new Material3D(array_slice($this->values, 0, 3), $this->values[3], $this->values[4], $this->values[5],
                 $this->source, $this->graph, $this->texturePath, $this->textureClamp,
-                $this->texturePath === null ? Material3D::DEFAULT_UV_TRANSFORM : $material->albedoUvTransform);
+                $this->uvTransform);
         }
         return $this->resource;
     }
@@ -148,6 +152,10 @@ final class MaterialEditor
             case 'Clear Texture':
                 $this->texturePath = null;
                 $this->textureClamp = false;
+                $this->uvTransform = Material3D::DEFAULT_UV_TRANSFORM;
+                break;
+            case 'Texture UVs':
+                $this->editTextureCoordinates();
                 break;
             case 'GLSL':
                 $this->codeEditor = new CodeEditor('Surface', $this->material()->shader() ?? Renderer::SURFACE_TEMPLATE,
@@ -167,6 +175,30 @@ final class MaterialEditor
                 break;
         }
         return false;
+    }
+
+    private function editTextureCoordinates(): void
+    {
+        [$u, $v, $x, $y] = $this->uvTransform;
+        $this->textureDialog = new ToolForm('Albedo Texture Coordinates', [
+            'u' => ['U Scale', AnimationUi::number($u), 'Horizontal texture scale'],
+            'v' => ['V Scale', AnimationUi::number($v), 'Vertical texture scale'],
+            'x' => ['U Offset', AnimationUi::number($x), 'Horizontal texture offset'],
+            'y' => ['V Offset', AnimationUi::number($y), 'Vertical texture offset'],
+            'wrap' => ['Texture Outside the UV Range', $this->textureClamp ? 'clamp' : 'repeat',
+                ['repeat' => 'Repeat', 'clamp' => 'Clamp']],
+        ], function (array $set): ?string {
+            $transform = [];
+            foreach (['u', 'v', 'x', 'y'] as $key) {
+                if (!is_numeric($set[$key]) || !is_finite((float) $set[$key]) || abs((float) $set[$key]) > 3.4e38) {
+                    throw new RuntimeException('Enter finite texture coordinates.');
+                }
+                $transform[] = (float) $set[$key];
+            }
+            $this->uvTransform = $transform;
+            $this->textureClamp = $set['wrap'] === 'clamp';
+            return null;
+        });
     }
 
     private function chooseTexture(): void
@@ -266,6 +298,7 @@ final class MaterialEditor
         ];
         if ($this->texturePath !== null) {
             $buttons['Clear Texture'] = [$left + 138, $top + 262, 122];
+            $buttons['Texture UVs'] = [$left + 268, $top + 262, 110];
         }
         return $buttons;
     }

@@ -27,11 +27,12 @@ final class EditorToolbar
     private const IMPORT_ITEM = [16, 122, 148, 36];
     private const NODE_ITEM = [16, 158, 148, 36];
     private const SCENE_ITEMS = [
-        'Fog', 'CanvasLayer', 'Static Floor', 'RigidBody3D', 'Area3D', 'Terrain', 'GPU Particles',
+        'Fog', 'CanvasLayer', 'Static Floor', 'RigidBody3D', 'Area3D', 'Plane', 'Terrain', 'GPU Particles',
         'Animated Rig', 'AnimationPlayer', 'AnimationTree', 'Skeleton3D', 'Bone3D',
         'DirectionalLight3D', 'OmniLight3D', 'SpotLight3D',
         'AudioStreamPlayer', 'AudioStreamPlayer2D', 'AudioStreamPlayer3D',
     ];
+
     private const TOOL_BUTTONS = [
         'Move' => [0, 56],
         'Rotate' => [60, 72],
@@ -78,6 +79,27 @@ final class EditorToolbar
         private readonly Closure $play,
         private readonly Closure $exit,
     ) {
+    }
+
+    /** @return array<string, string> Node names as shown in the Scene Tree picker. */
+    public static function nodeChoices(): array
+    {
+        $choices = [
+            'Cube' => 'MeshInstance3D / Cube',
+            'Camera' => 'Camera',
+            'Node3D' => 'Node3D',
+            'StaticBody3D' => 'StaticBody3D',
+            'SceneInstance3D' => 'SceneInstance3D',
+            'SkinnedMesh3D' => 'SkinnedMesh3D / Import Rig',
+            'Import Asset' => 'Import Asset',
+        ];
+        foreach (self::SCENE_ITEMS as $type) {
+            if ($type !== 'Fog') {
+                $choices[$type] = $type === 'GPU Particles' ? 'GPUParticles3D / GPU Particles' : $type;
+            }
+        }
+        natcasesort($choices);
+        return $choices;
     }
 
     public function movePointer(float $x, float $y): void
